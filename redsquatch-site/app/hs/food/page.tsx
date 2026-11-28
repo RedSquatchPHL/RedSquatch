@@ -12,6 +12,10 @@ interface Rating { id: number; item: string; place: string; rating: number; note
 interface Meal {
   id: number; plan_date: string; meal_type: MealType; title: string;
   in_paprika: boolean; recipe_url: string | null; notes: string | null;
+  meal_category: string | null;
+  total_servings: number | null;
+  protein_g: number | null; fat_g: number | null; carbs_g: number | null;
+  calories: number | null; fiber_g: number | null;
 }
 type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
@@ -213,7 +217,9 @@ function PlannerModule() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const today = toISO(new Date());
-  const [draft, setDraft] = useState({ plan_date: today, meal_type: 'dinner' as MealType, title: '', in_paprika: false, recipe_url: '' });
+  const emptyDraft = { plan_date: today, meal_type: 'dinner' as MealType, title: '', in_paprika: false, recipe_url: '', meal_category: '', total_servings: '', protein_g: '', fat_g: '', carbs_g: '', calories: '', fiber_g: '' };
+  const [draft, setDraft] = useState(emptyDraft);
+  const [showNutrition, setShowNutrition] = useState(false);
 
   const days = useMemo(() => Array.from({ length: 14 }, (_, i) => addDays(start, i)), [start]);
 
@@ -230,9 +236,20 @@ function PlannerModule() {
     if (!draft.title.trim()) return;
     setSaving(true);
     try {
-      await api('/meals', { method: 'POST', body: JSON.stringify({ ...draft, recipe_url: draft.recipe_url.trim() || null }) });
-      setDraft(d => ({ ...d, title: '', recipe_url: '', in_paprika: false }));
-      // Jump the window if the meal was planned outside it.
+      const body = {
+        ...draft,
+        recipe_url: draft.recipe_url.trim() || null,
+        meal_category: draft.meal_category || null,
+        total_servings: showNutrition && draft.total_servings ? Number(draft.total_servings) : null,
+        protein_g: showNutrition && draft.protein_g !== '' ? Number(draft.protein_g) : null,
+        fat_g:     showNutrition && draft.fat_g     !== '' ? Number(draft.fat_g)     : null,
+        carbs_g:   showNutrition && draft.carbs_g   !== '' ? Number(draft.carbs_g)   : null,
+        calories:  showNutrition && draft.calories  !== '' ? Number(draft.calories)  : null,
+        fiber_g:   showNutrition && draft.fiber_g   !== '' ? Number(draft.fiber_g)   : null,
+      };
+      await api('/meals', { method: 'POST', body: JSON.stringify(body) });
+      setDraft(d => ({ ...emptyDraft, plan_date: d.plan_date, meal_type: d.meal_type }));
+      setShowNutrition(false);
       if (draft.plan_date < start || draft.plan_date > addDays(start, 13)) setStart(mondayOf(fromISO(draft.plan_date)));
       else await load();
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed to save'); }
@@ -289,13 +306,47 @@ function PlannerModule() {
           value={draft.title} onChange={e => setDraft(d => ({ ...d, title: e.target.value }))} required />
         <input className="border px-2 py-1.5 text-sm rounded sm:col-span-2" style={inputStyle} placeholder="Recipe link (optional)" type="url"
           value={draft.recipe_url} onChange={e => setDraft(d => ({ ...d, recipe_url: e.target.value }))} />
-        <label className="flex items-center gap-2 text-xs font-mono sm:col-span-4" style={{ color: 'var(--rs-ink-muted)' }}>
+        <select className="border px-2 py-1.5 text-sm rounded sm:col-span-2" style={inputStyle}
+          value={draft.meal_category} onChange={e => setDraft(d => ({ ...d, meal_category: e.target.value }))}>
+          <option value="">No category</option>
+          <option value="cooked">Cooked</option>
+          <option value="packaged">Pre-packaged</option>
+          <option value="restaurant">Restaurant</option>
+        </select>
+        <label className="flex items-center gap-2 text-xs font-mono sm:col-span-2" style={{ color: 'var(--rs-ink-muted)' }}>
           <input type="checkbox" checked={draft.in_paprika} onChange={e => setDraft(d => ({ ...d, in_paprika: e.target.checked }))} />
-          I already have this recipe in Paprika
+          In Paprika
         </label>
         <button type="submit" disabled={saving} className="flex items-center justify-center gap-1 px-3 py-1.5 text-sm font-mono rounded disabled:opacity-40 sm:col-span-2" style={accentBtn}>
           <Plus size={14} /> Add meal
         </button>
+
+        <label className="flex items-center gap-2 text-xs font-mono cursor-pointer sm:col-span-6" style={{ color: 'var(--rs-ink-muted)' }}>
+          <input type="checkbox" checked={showNutrition} onChange={e => setShowNutrition(e.target.checked)} />
+          Add nutrition macros (whole recipe)
+        </label>
+        {showNutrition && (
+          <div className="sm:col-span-6 space-y-2">
+            <p className="text-xs font-mono" style={{ color: 'var(--rs-ink-muted)' }}>
+              Enter totals for the whole batch — the food log divides by servings automatically.
+            </p>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {([
+                ['total_servings', '# Servings'],
+                ['protein_g', 'Protein (g)'],
+                ['fat_g', 'Fat (g)'],
+                ['carbs_g', 'Carbs (g)'],
+                ['calories', 'Calories'],
+                ['fiber_g', 'Fiber (g)'],
+              ] as const).map(([key, label]) => (
+                <input key={key} type="number" min="0" step="0.1" placeholder={label}
+                  className="border px-2 py-1.5 text-sm rounded" style={inputStyle}
+                  value={(draft as Record<string, string>)[key]}
+                  onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))} />
+              ))}
+            </div>
+          </div>
+        )}
       </form>
 
       {error && <p className="text-xs font-mono mb-3" style={{ color: '#e06c6c' }}>{error}</p>}
@@ -333,6 +384,14 @@ function PlannerModule() {
                         <a href={m.recipe_url} target="_blank" rel="noopener noreferrer" aria-label={`Open recipe for ${m.title}`} style={{ color: 'var(--rs-ink-muted)' }}><ExternalLink size={11} /></a>
                       )}
                     </div>
+                    {m.calories != null && m.total_servings != null && (
+                      <p className="text-[10px] font-mono mt-0.5 leading-tight" style={{ color: 'var(--rs-ink-muted)', opacity: 0.8 }}>
+                        {m.total_servings} svgs · ~{Math.round(m.calories / m.total_servings)} cal
+                        {m.protein_g != null ? ` · P ${Math.round(m.protein_g / m.total_servings)}g` : ''}
+                        {m.carbs_g  != null ? ` · C ${Math.round(m.carbs_g  / m.total_servings)}g` : ''}
+                        {m.fat_g    != null ? ` · F ${Math.round(m.fat_g    / m.total_servings)}g` : ''}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>

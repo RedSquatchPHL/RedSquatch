@@ -6,6 +6,7 @@
 // Same { runMigrations(db), makeRouter(db) } shape as the other route modules.
 
 const VALID_MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
+const VALID_MEAL_CATEGORIES = ['cooked', 'packaged', 'restaurant'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const SCHEMA_STATEMENTS = [
@@ -34,6 +35,13 @@ const SCHEMA_STATEMENTS = [
     updated_at  TIMESTAMP DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_meal_plan_client_date ON meal_plan(client_id, plan_date)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS total_servings NUMERIC(5,1)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS protein_g NUMERIC(7,1)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS fat_g NUMERIC(7,1)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS carbs_g NUMERIC(7,1)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS calories NUMERIC(8,1)`,
+  `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS fiber_g NUMERIC(7,1)`,
 ];
 
 async function runMigrations(db) {
@@ -64,6 +72,13 @@ function validateMeal(b) {
   if (!DATE_RE.test(b?.plan_date || '')) return 'plan_date must be YYYY-MM-DD';
   if (b.meal_type && !VALID_MEAL_TYPES.includes(b.meal_type)) return `meal_type must be one of ${VALID_MEAL_TYPES.join(', ')}`;
   if (b.recipe_url && !/^https?:\/\//i.test(b.recipe_url)) return 'recipe_url must start with http(s)://';
+  if (b.meal_category && !VALID_MEAL_CATEGORIES.includes(b.meal_category)) return `meal_category must be one of ${VALID_MEAL_CATEGORIES.join(', ')}`;
+  for (const f of ['total_servings', 'protein_g', 'fat_g', 'carbs_g', 'calories', 'fiber_g']) {
+    if (b[f] != null) {
+      const v = Number(b[f]);
+      if (!Number.isFinite(v) || v < 0) return `${f} must be a non-negative number`;
+    }
+  }
   return null;
 }
 
@@ -148,7 +163,8 @@ function makeRouter(db) {
     try {
       const clientId = await getClientId(db, req);
       const r = await db.query(
-        `SELECT id, to_char(plan_date,'YYYY-MM-DD') AS plan_date, meal_type, title, in_paprika, recipe_url, notes
+        `SELECT id, to_char(plan_date,'YYYY-MM-DD') AS plan_date, meal_type, title, in_paprika, recipe_url, notes,
+                meal_category, total_servings, protein_g, fat_g, carbs_g, calories, fiber_g
            FROM meal_plan
           WHERE client_id = $1
             AND plan_date BETWEEN COALESCE($2::date, CURRENT_DATE) AND COALESCE($3::date, COALESCE($2::date, CURRENT_DATE) + 13)
@@ -164,12 +180,16 @@ function makeRouter(db) {
     if (v) return res.status(400).json({ error: v });
     try {
       const clientId = await getClientId(db, req);
-      const { plan_date, meal_type, title, in_paprika, recipe_url, notes } = req.body;
+      const { plan_date, meal_type, title, in_paprika, recipe_url, notes,
+              meal_category, total_servings, protein_g, fat_g, carbs_g, calories, fiber_g } = req.body;
       const r = await db.query(
-        `INSERT INTO meal_plan (client_id, plan_date, meal_type, title, in_paprika, recipe_url, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)
-         RETURNING id, to_char(plan_date,'YYYY-MM-DD') AS plan_date, meal_type, title, in_paprika, recipe_url, notes`,
-        [clientId, plan_date, meal_type || 'dinner', clean(title), !!in_paprika, clean(recipe_url), clean(notes)]
+        `INSERT INTO meal_plan (client_id, plan_date, meal_type, title, in_paprika, recipe_url, notes,
+                                meal_category, total_servings, protein_g, fat_g, carbs_g, calories, fiber_g)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         RETURNING id, to_char(plan_date,'YYYY-MM-DD') AS plan_date, meal_type, title, in_paprika, recipe_url, notes,
+                   meal_category, total_servings, protein_g, fat_g, carbs_g, calories, fiber_g`,
+        [clientId, plan_date, meal_type || 'dinner', clean(title), !!in_paprika, clean(recipe_url), clean(notes),
+         clean(meal_category), total_servings ?? null, protein_g ?? null, fat_g ?? null, carbs_g ?? null, calories ?? null, fiber_g ?? null]
       );
       res.status(201).json(r.rows[0]);
     } catch (err) { fail(res, 'meal create', err, 'Failed to add meal'); }
@@ -180,13 +200,19 @@ function makeRouter(db) {
     if (v) return res.status(400).json({ error: v });
     try {
       const clientId = await getClientId(db, req);
-      const { plan_date, meal_type, title, in_paprika, recipe_url, notes } = req.body;
+      const { plan_date, meal_type, title, in_paprika, recipe_url, notes,
+              meal_category, total_servings, protein_g, fat_g, carbs_g, calories, fiber_g } = req.body;
       const r = await db.query(
         `UPDATE meal_plan
-            SET plan_date=$1, meal_type=$2, title=$3, in_paprika=$4, recipe_url=$5, notes=$6, updated_at=NOW()
-          WHERE id=$7 AND client_id=$8
-          RETURNING id, to_char(plan_date,'YYYY-MM-DD') AS plan_date, meal_type, title, in_paprika, recipe_url, notes`,
-        [plan_date, meal_type || 'dinner', clean(title), !!in_paprika, clean(recipe_url), clean(notes), req.params.id, clientId]
+            SET plan_date=$1, meal_type=$2, title=$3, in_paprika=$4, recipe_url=$5, notes=$6,
+                meal_category=$7, total_servings=$8, protein_g=$9, fat_g=$10, carbs_g=$11, calories=$12, fiber_g=$13,
+                updated_at=NOW()
+          WHERE id=$14 AND client_id=$15
+          RETURNING id, to_char(plan_date,'YYYY-MM-DD') AS plan_date, meal_type, title, in_paprika, recipe_url, notes,
+                    meal_category, total_servings, protein_g, fat_g, carbs_g, calories, fiber_g`,
+        [plan_date, meal_type || 'dinner', clean(title), !!in_paprika, clean(recipe_url), clean(notes),
+         clean(meal_category), total_servings ?? null, protein_g ?? null, fat_g ?? null, carbs_g ?? null, calories ?? null, fiber_g ?? null,
+         req.params.id, clientId]
       );
       if (!r.rows.length) return res.status(404).json({ error: 'Meal not found' });
       res.json(r.rows[0]);

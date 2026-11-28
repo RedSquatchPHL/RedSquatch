@@ -552,8 +552,49 @@ function makeRouter(db) {
   crud('/weight', 'glp1_weight_entries', 'measured_at', ['weight_lb', 'notes'], validateWeight);
   crud('/hydration', 'glp1_hydration_entries', 'logged_at', ['ounces', 'drink_name', 'notes'], validateHydration);
   crud('/protein', 'glp1_protein_entries', 'logged_at', ['grams', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'food_name', 'notes', 'meal_category'], validateProtein);
+  // GET /foods merges saved glp1_foods with meal_plan entries that have macros set.
+  // Meal plan items appear with per-serving macros (totals ÷ total_servings) so the
+  // intake form's existing "servings × per-serving" scaling works without change.
+  router.get('/foods', auth, async (req, res) => {
+    try {
+      const clientId = await getClientId(db, req);
+      const [foodsRes, mealsRes] = await Promise.all([
+        db.query(
+          `SELECT id, name, serving, volume_oz, protein_g, fat_g, carbs_g, calories, fiber_g, meal_category,
+                  NULL AS source_id, 'food' AS source
+             FROM glp1_foods WHERE client_id = $1 ORDER BY name ASC, id DESC`,
+          [clientId]
+        ),
+        db.query(
+          `SELECT id,
+                  title AS name,
+                  total_servings::text || ' servings' AS serving,
+                  NULL::numeric AS volume_oz,
+                  ROUND(protein_g / NULLIF(total_servings, 0), 1) AS protein_g,
+                  ROUND(fat_g     / NULLIF(total_servings, 0), 1) AS fat_g,
+                  ROUND(carbs_g   / NULLIF(total_servings, 0), 1) AS carbs_g,
+                  ROUND(calories  / NULLIF(total_servings, 0), 1) AS calories,
+                  ROUND(COALESCE(fiber_g, 0) / NULLIF(total_servings, 0), 1) AS fiber_g,
+                  meal_category,
+                  id AS source_id,
+                  'meal_plan' AS source
+             FROM meal_plan
+            WHERE client_id = $1
+              AND total_servings IS NOT NULL AND total_servings > 0
+              AND calories IS NOT NULL
+            ORDER BY title ASC`,
+          [clientId]
+        ),
+      ]);
+      res.json({ entries: [...foodsRes.rows, ...mealsRes.rows] });
+    } catch (err) {
+      console.error('GLP-1 /foods fetch error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch entries' });
+    }
+  });
+
   // The foods list sorts client-side (alphabetical, case-insensitive); `name` here is
-  // only the crud helper's sort column.
+  // only the crud helper's sort column. The GET above overrides the crud-generated GET.
   crud('/foods', 'glp1_foods', 'name', ['serving', 'volume_oz', 'protein_g', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'meal_category'], validateFood);
   crud('/injections', 'glp1_injections', 'injected_at', ['medication', 'dose_mg', 'site', 'notes'], validateInjection);
 

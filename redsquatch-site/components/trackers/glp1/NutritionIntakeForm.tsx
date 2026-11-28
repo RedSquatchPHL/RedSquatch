@@ -22,7 +22,11 @@ interface FoodRow {
   id: number; name: string; serving: string | null; volume_oz: string | number | null;
   protein_g: string | number; fat_g: string | number; carbs_g: string | number; calories: string | number;
   fiber_g: string | number | null; meal_category: string | null;
+  source?: 'meal_plan'; // absent or undefined = glp1_foods
 }
+
+// Compound key so glp1_foods id=5 and meal_plan id=5 never collide in the picker.
+const fKey = (f: FoodRow) => `${f.source === 'meal_plan' ? 'mp' : 'food'}:${f.id}`;
 
 interface Macros { protein: number; fat: number; carbs: number; calories: number; fiber: number }
 
@@ -84,7 +88,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   const [isNew, setIsNew] = useState<boolean | null>(null);
   const [nf, setNf] = useState({ name: '', serving: '', protein: '', fat: '', carbs: '', calories: '', fiber: '' });
   const [search, setSearch] = useState('');
-  const [pickedId, setPickedId] = useState<number | null>(null);
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
   const [servings, setServings] = useState('1');
 
   const [usdaResults, setUsdaResults] = useState<UsdaResult[]>([]);
@@ -135,7 +139,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     return q ? sortedFoods.filter(f => f.name.toLowerCase().includes(q)) : sortedFoods;
   }, [sortedFoods, search]);
 
-  const picked = sortedFoods.find(f => f.id === pickedId) ?? null;
+  const picked = sortedFoods.find(f => fKey(f) === pickedKey) ?? null;
 
   // The item currently on the form, or null while it is incomplete.
   const current: Staged | null = useMemo(() => {
@@ -168,7 +172,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       }
     }
     return null;
-  }, [kind, drink, ounces, hasMacros, dm, dServ, saveDrink, pickedDrink, isNew, nf, picked, servings, mealCategory]);
+  }, [kind, drink, ounces, hasMacros, dm, dServ, saveDrink, pickedDrink, isNew, nf, picked, servings, mealCategory, pickedKey]);
 
   function scale(m: Macros, sv: number): Macros {
     return { protein: m.protein * sv, fat: m.fat * sv, carbs: m.carbs * sv, calories: m.calories * sv, fiber: m.fiber * sv };
@@ -178,7 +182,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     setKind(null); setDrink(''); setOunces('');
     setHasMacros(false); setDm({ protein: '', fat: '', carbs: '', calories: '', fiber: '' }); setDServ('1'); setSaveDrink(true); setPickedDrinkId(null);
     setMealCategory(null); setIsNew(null); setNf({ name: '', serving: '', protein: '', fat: '', carbs: '', calories: '', fiber: '' });
-    setSearch(''); setPickedId(null); setServings('1');
+    setSearch(''); setPickedKey(null); setServings('1');
     setUsdaResults([]); setUsdaErr(null);
   }
 
@@ -434,12 +438,18 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                     <ul className="max-h-56 sm:max-h-48 overflow-y-auto rounded-md" style={{ border: '1px solid rgba(var(--rs-edge-rgb),0.3)' }}>
                       {matches.length === 0 && <li className="px-3 py-2 text-xs" style={muted}>No match.</li>}
                       {matches.map(f => (
-                        <li key={f.id}>
-                          <button type="button" onClick={() => { setPickedId(f.id); if (f.meal_category) setMealCategory(f.meal_category as MealCategory); }} aria-pressed={pickedId === f.id}
+                        <li key={fKey(f)}>
+                          <button type="button" onClick={() => { setPickedKey(fKey(f)); if (f.meal_category) setMealCategory(f.meal_category as MealCategory); }} aria-pressed={pickedKey === fKey(f)}
                             className="w-full flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2.5 sm:py-1.5 text-left text-sm"
-                            style={{ background: pickedId === f.id ? 'rgba(var(--rs-accent-rgb),0.15)' : 'transparent', borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)' }}>
-                            {pickedId === f.id && <Check size={12} />}
+                            style={{ background: pickedKey === fKey(f) ? 'rgba(var(--rs-accent-rgb),0.15)' : 'transparent', borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)' }}>
+                            {pickedKey === fKey(f) && <Check size={12} />}
                             <span className="font-semibold" style={{ color: 'var(--rs-accent)' }}>{f.name}</span>
+                            {f.source === 'meal_plan' && (
+                              <span className="text-[9px] font-semibold px-1 py-0.5 rounded uppercase tracking-wider"
+                                style={{ background: 'rgba(var(--rs-accent-rgb),0.12)', color: 'rgba(var(--rs-accent-rgb),0.7)' }}>
+                                planner
+                              </span>
+                            )}
                             {f.serving && <span className="text-xs" style={listSub}>({f.serving})</span>}
                             <span className="w-full sm:w-auto sm:ml-auto text-xs" style={listSub}>
                               {macroLine({ protein: num(f.protein_g) ?? 0, fat: num(f.fat_g) ?? 0, carbs: num(f.carbs_g) ?? 0, calories: num(f.calories) ?? 0, fiber: num(f.fiber_g) ?? 0 })}
@@ -453,7 +463,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
               </div>
             )}
 
-            {isNew !== null && (isNew || picked) && (
+            {isNew !== null && (isNew === true || picked) && (
               <div className="mt-4 flex flex-wrap items-end gap-3">
                 <div className="w-full min-[420px]:w-28"><Field label="Servings"><input value={servings} onChange={e => setServings(e.target.value)} inputMode="decimal" className="w-full border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded" style={inputStyle} /></Field></div>
                 {current?.kind === 'food' && <div className="text-xs pb-2" style={muted}>This entry: <strong style={{ color: 'var(--rs-accent)' }}>{macroLine(current.macros)}</strong></div>}
