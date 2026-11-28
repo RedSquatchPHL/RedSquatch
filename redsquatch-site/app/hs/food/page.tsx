@@ -341,7 +341,7 @@ function PlannerModule() {
               ] as const).map(([key, label]) => (
                 <input key={key} type="number" min="0" step="0.1" placeholder={label}
                   className="border px-2 py-1.5 text-sm rounded" style={inputStyle}
-                  value={(draft as Record<string, string>)[key]}
+                  value={draft[key]}
                   onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))} />
               ))}
             </div>
