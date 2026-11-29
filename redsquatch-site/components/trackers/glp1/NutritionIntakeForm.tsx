@@ -122,7 +122,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [doneCount, setDoneCount] = useState<number | null>(null);
-  const [logEntry, setLogEntry] = useState(true);
+  const [saveMeals, setSaveMeals] = useState(true);
 
   // Alphabetical, case-insensitive; typing narrows the list.
   const byName = (a: FoodRow, b: FoodRow) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -207,29 +207,28 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
 
     setBusy(true);
     try {
-      if (logEntry) {
-        // One request, one transaction: nothing reaches the log unless every item does.
-        await glp1Fetch('/intake', { method: 'POST', body: JSON.stringify({
-          logged_at: at,
-          items: items.map(it => it.kind === 'hydration'
-            ? {
-                kind: 'hydration', ounces: r1(it.ounces),
-                drink_name: it.servings === 1 ? it.drink : `${it.drink} ×${it.servings}`,
-                macros: it.macros && { grams: r1(it.macros.protein), fat_g: r1(it.macros.fat), carbs_g: r1(it.macros.carbs), calories: r1(it.macros.calories), fiber_g: r1(it.macros.fiber) },
-                save_drink: it.newDrink && { name: it.drink, volume_oz: it.newDrink.perOz, protein_g: it.newDrink.per.protein, fat_g: it.newDrink.per.fat, carbs_g: it.newDrink.per.carbs, calories: it.newDrink.per.calories, fiber_g: it.newDrink.per.fiber },
-              }
-            : {
-                kind: 'food', name: it.name,
-                grams: r1(it.macros.protein), fat_g: r1(it.macros.fat), carbs_g: r1(it.macros.carbs), calories: r1(it.macros.calories), fiber_g: r1(it.macros.fiber),
-                food_name: it.servings === 1 ? it.name : `${it.name} ×${it.servings}`,
-                meal_category: it.mealCategory ?? null,
-                save_food: it.newFood && { serving: it.newFood.serving, protein_g: it.newFood.per.protein, fat_g: it.newFood.per.fat, carbs_g: it.newFood.per.carbs, calories: it.newFood.per.calories, fiber_g: it.newFood.per.fiber, meal_category: it.mealCategory ?? null },
-              }),
-        }) });
-        foods.reload();
-        frequentDrinks.reload();
-        onSubmit?.();
-      }
+      // One request, one transaction: nothing reaches the log unless every item does.
+      // save_food is only sent when saveMeals is on — the intake is always logged regardless.
+      await glp1Fetch('/intake', { method: 'POST', body: JSON.stringify({
+        logged_at: at,
+        items: items.map(it => it.kind === 'hydration'
+          ? {
+              kind: 'hydration', ounces: r1(it.ounces),
+              drink_name: it.servings === 1 ? it.drink : `${it.drink} ×${it.servings}`,
+              macros: it.macros && { grams: r1(it.macros.protein), fat_g: r1(it.macros.fat), carbs_g: r1(it.macros.carbs), calories: r1(it.macros.calories), fiber_g: r1(it.macros.fiber) },
+              save_drink: it.newDrink && { name: it.drink, volume_oz: it.newDrink.perOz, protein_g: it.newDrink.per.protein, fat_g: it.newDrink.per.fat, carbs_g: it.newDrink.per.carbs, calories: it.newDrink.per.calories, fiber_g: it.newDrink.per.fiber },
+            }
+          : {
+              kind: 'food', name: it.name,
+              grams: r1(it.macros.protein), fat_g: r1(it.macros.fat), carbs_g: r1(it.macros.carbs), calories: r1(it.macros.calories), fiber_g: r1(it.macros.fiber),
+              food_name: it.servings === 1 ? it.name : `${it.name} ×${it.servings}`,
+              meal_category: it.mealCategory ?? null,
+              save_food: (saveMeals && it.newFood) ? { serving: it.newFood.serving, protein_g: it.newFood.per.protein, fat_g: it.newFood.per.fat, carbs_g: it.newFood.per.carbs, calories: it.newFood.per.calories, fiber_g: it.newFood.per.fiber, meal_category: it.mealCategory ?? null } : null,
+            }),
+      }) });
+      foods.reload();
+      frequentDrinks.reload();
+      onSubmit?.();
       setStaged([]);
       resetItem();
       setMore(false);
@@ -490,8 +489,8 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
 
       <div className="sticky bottom-0 -mx-4 -mb-4 px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 justify-between sm:static sm:m-0 sm:p-0 sm:justify-start bg-[var(--rs-well-solid)] border-t border-[rgba(var(--rs-edge-rgb),0.2)] sm:bg-transparent sm:border-0">
         <label className="flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-0">
-          <input type="checkbox" checked={logEntry} onChange={e => setLogEntry(e.target.checked)} />
-          Log entry
+          <input type="checkbox" checked={saveMeals} onChange={e => setSaveMeals(e.target.checked)} />
+          Save to meal list
         </label>
         <label className="flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-0">
           <input type="checkbox" checked={more} onChange={e => setMore(e.target.checked)} />
@@ -506,12 +505,8 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       {err && <p className="text-xs mt-3 text-[color:var(--rs-bad)]">{err}</p>}
       {doneCount !== null && (
         <p className="text-sm mt-3" style={{ color: 'var(--rs-ok)' }}>
-          {logEntry ? (
-            <>{`Logged ${doneCount} ${doneCount === 1 ? 'item' : 'items'}.`}{' '}
-            {onViewLog && <button type="button" onClick={onViewLog} className="underline" style={{ color: 'var(--rs-accent)' }}>View Day & Trends</button>}</>
-          ) : (
-            `Noted ${doneCount} ${doneCount === 1 ? 'item' : 'items'} (not saved to log).`
-          )}
+          {`Logged ${doneCount} ${doneCount === 1 ? 'item' : 'items'}.`}{' '}
+          {onViewLog && <button type="button" onClick={onViewLog} className="underline" style={{ color: 'var(--rs-accent)' }}>View Day & Trends</button>}
         </p>
       )}
     </div>
