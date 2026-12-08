@@ -437,7 +437,13 @@ function makeRouter(db) {
     res.status(401).json({ error: 'Unauthorized' });
   }
 
-  // A food entry breaks a running fast: end the active session at the moment the
+  // Below this, an entry (water, energy drink, black coffee…) doesn't break a fast.
+  const FAST_BREAK_KCAL = 50;
+  // `calories` unknown on a food row counts as breaking; unknown on a drink doesn't.
+  const breaksFast = (calories, isFood) =>
+    calories == null || calories === '' ? isFood : Number(calories) >= FAST_BREAK_KCAL;
+
+  // A significant-calorie entry breaks a running fast: end the active session at the moment the
   // entry was logged. Skips entries logged before the fast began (backfills), so a
   // late-logged breakfast from yesterday can't close today's fast.
   async function endFastAtEntry(q, clientId, loggedAt) {
@@ -572,7 +578,7 @@ function makeRouter(db) {
   crud('/weight', 'glp1_weight_entries', 'measured_at', ['weight_lb', 'notes'], validateWeight);
   crud('/hydration', 'glp1_hydration_entries', 'logged_at', ['ounces', 'drink_name', 'notes'], validateHydration);
   crud('/protein', 'glp1_protein_entries', 'logged_at', ['grams', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'food_name', 'notes', 'meal_category'], validateProtein,
-    (clientId, body) => endFastAtEntry(db, clientId, body.logged_at));
+    (clientId, body) => breaksFast(body.calories, true) ? endFastAtEntry(db, clientId, body.logged_at) : null);
   // GET /foods merges saved glp1_foods with meal_plan entries that have macros set.
   // Meal plan items appear with per-serving macros (totals ÷ total_servings) so the
   // intake form's existing "servings × per-serving" scaling works without change.
@@ -717,8 +723,10 @@ function makeRouter(db) {
           [clientId, logged_at, it.grams, it.fat_g ?? null, it.carbs_g ?? null, it.calories ?? null, it.food_name ?? null, it.fiber_g ?? null, it.meal_category ?? null]
         );
       }
-      // Plain water doesn't break a fast; food rows and drinks with macros do.
-      if (items.some(it => it.kind === 'food' || it.macros)) await endFastAtEntry(client, clientId, logged_at);
+      // Water and low-calorie drinks don't break a fast; anything with real calories does.
+      if (items.some(it => it.kind === 'food' ? breaksFast(it.calories, true) : breaksFast(it.macros?.calories, false))) {
+        await endFastAtEntry(client, clientId, logged_at);
+      }
       await client.query('COMMIT');
       res.status(201).json({ saved: items.length });
     } catch (err) {
