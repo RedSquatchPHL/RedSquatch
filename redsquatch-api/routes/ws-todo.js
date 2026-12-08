@@ -335,6 +335,84 @@ function makeRouter(db) {
     }
   });
 
+  // ── n8n-only endpoints (x-ws-secret auth) ───────────────────────────────
+
+  // GET /api/client/ws-todo/n8n/folder?folder=<name>
+  // Returns folder metadata + all its items. Used by Workflow 1.
+  router.get('/n8n/folder', n8nAuth, async (req, res) => {
+    const { folder } = req.query;
+    if (!folder) return res.status(400).json({ error: 'folder param required' });
+    try {
+      const { rows: [folderRow] } = await db.query(
+        `SELECT id, name, drive_folder_id, actions_file_id, last_hash, last_synced_at
+         FROM ws_todo_folders WHERE name = $1`,
+        [folder]
+      );
+      if (!folderRow) return res.status(404).json({ error: 'Folder not found' });
+      const { rows: items } = await db.query(
+        `SELECT id, title, notes, done, sort, created_at, updated_at
+         FROM ws_todo_items WHERE folder_id = $1 ORDER BY sort, created_at`,
+        [folderRow.id]
+      );
+      res.json({ folder: folderRow, items });
+    } catch (err) {
+      console.error('[WS-TODO] n8n/folder error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch folder data' });
+    }
+  });
+
+  // GET /api/client/ws-todo/n8n/folders
+  // Returns all folder rows with sync metadata. Used by Workflow 2.
+  router.get('/n8n/folders', n8nAuth, async (req, res) => {
+    try {
+      const { rows } = await db.query(
+        `SELECT id, name, drive_folder_id, actions_file_id, last_hash, last_synced_at
+         FROM ws_todo_folders ORDER BY name`
+      );
+      res.json({ folders: rows });
+    } catch (err) {
+      console.error('[WS-TODO] n8n/folders error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch folders' });
+    }
+  });
+
+  // PATCH /api/client/ws-todo/n8n/folder-meta
+  // Updates sync metadata for a folder. Used by Workflows 1, 2, 3.
+  // Body: { folder: string, last_hash?, actions_file_id?, drive_folder_id?, last_synced_at?: true }
+  router.patch('/n8n/folder-meta', n8nAuth, async (req, res) => {
+    const { folder, last_hash, actions_file_id, drive_folder_id, last_synced_at } = req.body || {};
+    if (!folder) return res.status(400).json({ error: 'folder required' });
+    const setCols = [];
+    const params  = [];
+    if (last_hash !== undefined) {
+      params.push(last_hash);
+      setCols.push(`last_hash = $${params.length}`);
+    }
+    if (actions_file_id !== undefined) {
+      params.push(actions_file_id);
+      setCols.push(`actions_file_id = $${params.length}`);
+    }
+    if (drive_folder_id !== undefined) {
+      params.push(drive_folder_id);
+      setCols.push(`drive_folder_id = $${params.length}`);
+    }
+    if (last_synced_at) {
+      setCols.push(`last_synced_at = NOW()`);
+    }
+    if (setCols.length === 0) return res.status(400).json({ error: 'Nothing to update' });
+    params.push(folder);
+    try {
+      await db.query(
+        `UPDATE ws_todo_folders SET ${setCols.join(', ')} WHERE name = $${params.length}`,
+        params
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[WS-TODO] n8n/folder-meta error:', err.message);
+      res.status(500).json({ error: 'Failed to update folder metadata' });
+    }
+  });
+
   return router;
 }
 
