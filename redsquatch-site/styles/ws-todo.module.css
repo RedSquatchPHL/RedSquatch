@@ -1,0 +1,452 @@
+/* /ws/work — Drive-synced to-do list. Same Tōnatiuh OS wall + copper token
+   system as tasks.module.css; new elements for the list layout. */
+
+.page {
+  --tk-wall:        #1a3a52;
+  --tk-wall-deep:   #0F151B;
+  --tk-copper:      #D97A38;
+  --tk-copper-hi:   #E8935A;
+  --tk-shelf:       rgba(22, 30, 40, 0.72);
+  --tk-shelf-bdr:   rgba(255, 255, 255, 0.1);
+  --tk-ink:         rgba(255, 250, 240, 0.92);
+  --tk-ink-soft:    rgba(232, 147, 90, 0.82);
+  --tk-ink-muted:   #93A4B8;
+  --tk-ui-font:     'Satoshi', sans-serif;
+  --tk-ok:          #5FBF8F;
+  --tk-radius:      0px; /* brutalist: no rounding */
+
+  position: relative;
+  min-height: 100vh;
+  background-color: var(--tk-wall-deep);
+  color: var(--tk-ink);
+  font-family: var(--tk-ui-font);
+  padding: 2rem;
+  isolation: isolate;
+  overflow-x: hidden;
+}
+
+/* Diamond wall texture (same as tasks.module.css) */
+.page::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -3;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M20 0l20 20-20 20L0 20 20 0zm0 10l10 10-10 10L10 20l10-10z' fill='%231a3a52' fill-opacity='0.4' fill-rule='evenodd'/%3E%3C/svg%3E");
+}
+
+/* Copper warm glow */
+.page::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 60% 50% at 15% 10%, rgba(217, 122, 56, 0.16), transparent 65%);
+  mix-blend-mode: soft-light;
+}
+
+/* ── Header ──────────────────────────────────────────────────── */
+
+.header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.75rem;
+  padding-bottom: 1.1rem;
+  padding-left: 0.25rem;
+  border-bottom: 1px solid rgba(255, 250, 240, 0.2);
+}
+
+.title {
+  font-family: 'Cabinet Grotesk', serif;
+  font-size: 2.5rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  margin: 0;
+  color: rgba(255, 250, 240, 0.95);
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.35);
+}
+
+.subheader {
+  color: rgba(255, 241, 222, 0.85);
+  font-family: var(--tk-ui-font);
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  margin: 0.3rem 0 0;
+}
+
+.headerRight {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* ── Filter pills ─────────────────────────────────────────────── */
+
+.filters {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--tk-shelf-bdr);
+  background: var(--tk-shelf);
+  color: var(--tk-ink-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.pill:hover {
+  border-color: var(--tk-copper);
+  color: var(--tk-ink);
+}
+
+.pillActive {
+  border-color: var(--tk-copper);
+  background: rgba(217, 122, 56, 0.2);
+  color: var(--tk-ink);
+}
+
+/* ── Sections ─────────────────────────────────────────────────── */
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+.section {
+  position: relative;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 2px solid var(--tk-copper);
+  margin-bottom: 0;
+}
+
+.sectionName {
+  font-family: 'Cabinet Grotesk', sans-serif;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--tk-copper-hi);
+}
+
+.sectionCount {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--tk-ink-muted);
+  background: var(--tk-shelf);
+  border: 1px solid var(--tk-shelf-bdr);
+  padding: 0.1rem 0.4rem;
+}
+
+.sectionEmpty {
+  font-size: 0.8rem;
+  color: var(--tk-ink-muted);
+  padding: 0.75rem 0;
+  font-style: italic;
+}
+
+/* ── Items ────────────────────────────────────────────────────── */
+
+.item {
+  position: relative;
+  border-left: 2px solid transparent;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.item:hover {
+  border-left-color: var(--tk-copper);
+  background: rgba(217, 122, 56, 0.05);
+}
+
+.itemRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.65rem 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.checkWrap {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding-top: 0.1rem;
+}
+
+.check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 1.5px solid var(--tk-copper);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.check:checked {
+  background: var(--tk-copper);
+  border-color: var(--tk-copper);
+}
+
+.check:checked::after {
+  content: '✓';
+  color: #0F151B;
+  font-size: 0.65rem;
+  font-weight: 900;
+  line-height: 1;
+  display: block;
+}
+
+.itemBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.itemTitle {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--tk-ink);
+  word-break: break-word;
+  line-height: 1.4;
+  cursor: pointer;
+  display: block;
+  transition: color 0.12s;
+}
+
+.itemTitle:hover {
+  color: var(--tk-copper-hi);
+}
+
+.itemTitleDone {
+  text-decoration: line-through;
+  color: var(--tk-ink-muted);
+  opacity: 0.7;
+}
+
+.itemError {
+  font-size: 0.75rem;
+  color: #E34C7A;
+  margin-top: 0.2rem;
+}
+
+.itemActions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.actionBtn {
+  background: none;
+  border: none;
+  color: var(--tk-ink-muted);
+  cursor: pointer;
+  min-width: 28px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.12s;
+  font-size: 0.85rem;
+}
+
+.actionBtn:hover {
+  color: var(--tk-copper-hi);
+}
+
+.actionBtnDanger:hover {
+  color: #E34C7A;
+}
+
+/* ── Notes + folder move (expandable row below title) ─────────── */
+
+.expandArea {
+  padding: 0 0.5rem 0.5rem calc(0.6rem + 1.1rem + 0.6rem); /* indent to align under title */
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.notesInput {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--tk-shelf-bdr);
+  color: var(--tk-ink);
+  font-family: var(--tk-ui-font);
+  font-size: 0.82rem;
+  padding: 0.4rem 0.5rem;
+  resize: vertical;
+  min-height: 3rem;
+  transition: border-color 0.12s;
+}
+
+.notesInput:focus {
+  border-color: var(--tk-copper);
+  outline: none;
+}
+
+.expandMeta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.metaLabel {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tk-ink-muted);
+}
+
+.folderSelect {
+  font-family: var(--tk-ui-font);
+  font-size: 0.78rem;
+  color: var(--tk-ink);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--tk-shelf-bdr);
+  padding: 0.25rem 0.4rem;
+  cursor: pointer;
+  transition: border-color 0.12s;
+}
+
+.folderSelect:focus {
+  border-color: var(--tk-copper);
+  outline: none;
+}
+
+/* ── Add item row ─────────────────────────────────────────────── */
+
+.addRow {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.addInput {
+  flex: 1;
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed rgba(217, 122, 56, 0.35);
+  color: var(--tk-ink);
+  font-family: var(--tk-ui-font);
+  font-size: 0.88rem;
+  padding: 0.2rem 0.1rem;
+  transition: border-color 0.12s;
+}
+
+.addInput::placeholder {
+  color: var(--tk-ink-muted);
+  font-style: italic;
+}
+
+.addInput:focus {
+  outline: none;
+  border-bottom-color: var(--tk-copper);
+}
+
+.addBtn {
+  background: var(--tk-copper);
+  border: none;
+  color: #0F151B;
+  cursor: pointer;
+  font-family: var(--tk-ui-font);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.3rem 0.65rem;
+  transition: background 0.15s;
+}
+
+.addBtn:hover {
+  background: var(--tk-copper-hi);
+}
+
+.addTrigger {
+  display: block;
+  padding: 0.5rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--tk-ink-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  font-family: var(--tk-ui-font);
+  transition: color 0.12s;
+}
+
+.addTrigger:hover {
+  color: var(--tk-copper-hi);
+}
+
+/* ── Accessibility ────────────────────────────────────────────── */
+
+.page :global(button):focus-visible,
+.page :global(input):focus-visible,
+.page :global(select):focus-visible,
+.page :global(textarea):focus-visible {
+  outline: 2px solid var(--tk-copper);
+  outline-offset: 1px;
+}
+
+.page :global(button) {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* ── Mobile ───────────────────────────────────────────────────── */
+
+@media (max-width: 600px) {
+  .page {
+    padding: 1rem;
+  }
+
+  .title {
+    font-size: 1.8rem;
+  }
+
+  .header {
+    gap: 0.5rem;
+  }
+
+  .expandArea {
+    padding-left: 0.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item,
+  .check,
+  .pill,
+  .addBtn,
+  .actionBtn,
+  .notesInput,
+  .folderSelect { transition: none; }
+}

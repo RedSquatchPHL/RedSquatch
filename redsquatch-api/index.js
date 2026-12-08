@@ -37,6 +37,7 @@ const { runMigrations: runBloodPressureMigrations, makeRouter: makeBloodPressure
 const { runMigrations: runGlp1Migrations, makeRouter: makeGlp1Router, rehydrateFastingTimers, rehydrateScheduleReminders, rehydratePlanAlerts } = require('./routes/glp1');
 const { runMigrations: runFinanceMigrations, makeRouter: makeFinanceRouter } = require('./routes/finance');
 const { runMigrations: runFoodMigrations, makeRouter: makeFoodRouter } = require('./routes/food');
+const { runMigrations: runWsTodoMigrations, makeRouter: makeWsTodoRouter } = require('./routes/ws-todo');
 
 const SPORTS_FILE = path.join(__dirname, 'public', 'sports.json');
 
@@ -1074,6 +1075,7 @@ app.use('/api/client/blood-pressure', makeBloodPressureRouter(db));
 app.use('/api/client/glp1', makeGlp1Router(db));
 app.use('/api/client/finance', makeFinanceRouter(db));
 app.use('/api/client/food', makeFoodRouter(db));
+app.use('/api/client/ws-todo', makeWsTodoRouter(db));
 app.use('/api/client', makeIntakeRouter(db));
 
 // ============ TOOLS ============
@@ -1143,6 +1145,7 @@ async function initializeApp() {
     await runGlp1Migrations(db);
     await runFinanceMigrations(db);
     await runFoodMigrations(db);
+    await runWsTodoMigrations(db);
 
     await rehydrateFastingTimers(db);
     await rehydrateScheduleReminders(db);

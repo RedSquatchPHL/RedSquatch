@@ -1,157 +1,213 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ListChecks, CalendarClock, Flame, CheckCircle2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Trash2, ChevronUp } from 'lucide-react';
 import { API } from '@/lib/api';
-import KanbanBoard, { Task, TaskColumn, TaskSwimlane } from '@/components/tasks/KanbanBoard';
-import TaskListView from '@/components/tasks/TaskListView';
-import CountUp from '@/components/tonatiuh/CountUp';
 import Bi from '@/components/tonatiuh/Bi';
-import styles from '@/styles/tasks.module.css';
+import styles from '@/styles/ws-todo.module.css';
 
-interface BoardData {
-  columns: TaskColumn[];
-  swimlanes: TaskSwimlane[];
-  tasks: Task[];
-  contexts: string[];
+interface Folder {
+  id: string;
+  name: string;
+  drive_folder_id: string | null;
 }
 
-export default function TasksPage() {
-  const [checking, setChecking] = useState(true);
-  const [board, setBoard] = useState<BoardData | null>(null);
-  const [view, setView] = useState<'board' | 'list'>('board');
-  const router = useRouter();
+interface TodoItem {
+  id: string;
+  folder_id: string;
+  folder_name: string;
+  title: string;
+  notes: string | null;
+  done: boolean;
+  done_at: string | null;
+  sort: number;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
 
+type Filter = 'open' | 'done' | 'all';
+
+export default function WsTodoPage() {
+  const router = useRouter();
+  const [checking, setChecking]   = useState(true);
+  const [folders, setFolders]     = useState<Folder[]>([]);
+  const [items, setItems]         = useState<TodoItem[]>([]);
+  const [filter, setFilter]       = useState<Filter>('open');
+  const [expanded, setExpanded]   = useState<Set<string>>(new Set());
+  const [addingIn, setAddingIn]   = useState<string | null>(null); // folder_id
+  const [addTitle, setAddTitle]   = useState('');
+  const [errors, setErrors]       = useState<Record<string, string>>({});
+  const addInputRef               = useRef<HTMLInputElement>(null);
+  const lastPollRef               = useRef<string>(new Date().toISOString());
+
+  // ── Auth ──────────────────────────────────────────────────────
   useEffect(() => {
     fetch(`${API}/api/client/session`, { credentials: 'include' })
       .then(r => r.json())
-      .then(data => {
-        if (!data.authenticated) { router.push('/'); return; }
-        setChecking(false);
-      })
+      .then(d => { if (!d.authenticated) router.push('/'); else setChecking(false); })
       .catch(() => router.push('/'));
   }, [router]);
 
-  async function loadBoard() {
-    const res = await fetch(`${API}/api/client/task-board`, { credentials: 'include' });
-    if (!res.ok) return;
-    const data = await res.json();
-    setBoard({
-      columns: data.columns ?? [],
-      swimlanes: data.swimlanes ?? [],
-      tasks: data.tasks ?? [],
-      contexts: data.contexts ?? [],
-    });
-  }
-
+  // ── Initial load ──────────────────────────────────────────────
   useEffect(() => {
-    if (!checking) loadBoard();
+    if (checking) return;
+    fetch(`${API}/api/client/ws-todo/items`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!d) return;
+        setItems(d.items ?? []);
+        setFolders(d.folders ?? []);
+        lastPollRef.current = new Date().toISOString();
+      })
+      .catch(() => {});
   }, [checking]);
 
-  async function api(path: string, method: string, body?: unknown) {
-    const res = await fetch(`${API}/api/client/task-board${path}`, {
+  // ── Polling (90-second Drive→Web pickup) ─────────────────────
+  useEffect(() => {
+    if (checking) return;
+    const id = setInterval(() => {
+      const since = lastPollRef.current;
+      fetch(`${API}/api/client/ws-todo/items?since=${encodeURIComponent(since)}`, { credentials: 'include' })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+          if (!d?.items?.length) return;
+          lastPollRef.current = new Date().toISOString();
+          setItems(prev => {
+            const map = new Map(prev.map(i => [i.id, i]));
+            for (const item of d.items) map.set(item.id, item);
+            return Array.from(map.values());
+          });
+        })
+        .catch(() => {});
+    }, 90_000);
+    return () => clearInterval(id);
+  }, [checking]);
+
+  // ── Focus add input ───────────────────────────────────────────
+  useEffect(() => {
+    if (addingIn) addInputRef.current?.focus();
+  }, [addingIn]);
+
+  // ── Helpers ───────────────────────────────────────────────────
+  function setError(id: string, msg: string) {
+    setErrors(e => ({ ...e, [id]: msg }));
+    setTimeout(() => setErrors(e => { const n = { ...e }; delete n[id]; return n; }), 3500);
+  }
+
+  async function apiFetch(path: string, method: string, body?: unknown) {
+    const res = await fetch(`${API}/api/client/ws-todo${path}`, {
       method,
       credentials: 'include',
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
-    return res.ok ? (res.status === 204 ? null : res.json()) : null;
+    if (!res.ok) throw new Error(await res.text());
+    return res.status === 204 ? null : res.json();
   }
 
-  async function handleCreateTask(columnId: number, swimlaneId: number | null, data: { title: string; priority: string; context: string | null }) {
-    const created = await api('/', 'POST', { ...data, column_id: columnId, swimlane_id: swimlaneId });
-    if (created) setBoard(b => b && { ...b, tasks: [...b.tasks, created] });
-  }
-
-  async function handleMoveTask(taskId: number, columnId: number, swimlaneId: number | null, position: number) {
-    setBoard(b => b && { ...b, tasks: b.tasks.map(t => t.id === taskId ? { ...t, column_id: columnId, swimlane_id: swimlaneId, position } : t) });
-    const updated = await api(`/${taskId}`, 'PUT', { column_id: columnId, swimlane_id: swimlaneId, position });
-    if (updated) setBoard(b => b && { ...b, tasks: b.tasks.map(t => t.id === taskId ? updated : t) });
-  }
-
-  async function handleDeleteTask(taskId: number) {
-    if (!window.confirm('Delete this task permanently? This cannot be undone.')) return;
-    setBoard(b => b && { ...b, tasks: b.tasks.filter(t => t.id !== taskId) });
-    await api(`/${taskId}`, 'DELETE');
-  }
-
-  async function handleUpdateDescription(taskId: number, description: string) {
-    setBoard(b => b && { ...b, tasks: b.tasks.map(t => t.id === taskId ? { ...t, description } : t) });
-    await api(`/${taskId}`, 'PUT', { description });
-  }
-
-  async function handleAddColumn() {
-    const title = window.prompt('Column name?');
-    if (!title?.trim()) return;
-    const created = await api('/columns', 'POST', { title: title.trim() });
-    if (created) setBoard(b => b && { ...b, columns: [...b.columns, created] });
-  }
-
-  async function handleRenameColumn(id: number, title: string) {
-    setBoard(b => b && { ...b, columns: b.columns.map(c => c.id === id ? { ...c, title } : c) });
-    await api(`/columns/${id}`, 'PUT', { title });
-  }
-
-  async function handleResizeColumn(id: number, widthPx: number) {
-    setBoard(b => b && { ...b, columns: b.columns.map(c => c.id === id ? { ...c, width_px: widthPx } : c) });
-    await api(`/columns/${id}`, 'PUT', { width_px: widthPx });
-  }
-
-  async function handleDeleteColumn(id: number) {
-    if (board && board.columns.length <= 1) {
-      window.alert('Cannot delete the last remaining column.');
-      return;
+  // ── Toggle done ───────────────────────────────────────────────
+  async function handleToggle(item: TodoItem) {
+    const newDone = !item.done;
+    setItems(prev => prev.map(i => i.id === item.id ? { ...i, done: newDone } : i));
+    try {
+      const updated = await apiFetch(`/items/${item.id}`, 'PATCH', { done: newDone });
+      if (updated) setItems(prev => prev.map(i => i.id === item.id ? { ...i, ...updated } : i));
+    } catch {
+      setItems(prev => prev.map(i => i.id === item.id ? { ...i, done: item.done } : i));
+      setError(item.id, 'Save failed — try again');
     }
-    if (!window.confirm('Remove this column? Its tasks move to the leftmost remaining column.')) return;
-    await api(`/columns/${id}`, 'DELETE');
-    await loadBoard();
   }
 
-  async function handleAddSwimlane() {
-    const title = window.prompt('Swimlane name?');
-    if (!title?.trim()) return;
-    const created = await api('/swimlanes', 'POST', { title: title.trim() });
-    if (created) setBoard(b => b && { ...b, swimlanes: [...b.swimlanes, created] });
+  // ── Save notes (on blur) ──────────────────────────────────────
+  async function handleNotesSave(item: TodoItem, notes: string) {
+    if (notes === (item.notes ?? '')) return;
+    const prev = item.notes;
+    setItems(p => p.map(i => i.id === item.id ? { ...i, notes } : i));
+    try {
+      await apiFetch(`/items/${item.id}`, 'PATCH', { notes });
+    } catch {
+      setItems(p => p.map(i => i.id === item.id ? { ...i, notes: prev } : i));
+      setError(item.id, 'Notes save failed');
+    }
   }
 
-  async function handleRenameSwimlane(id: number, title: string) {
-    setBoard(b => b && { ...b, swimlanes: b.swimlanes.map(l => l.id === id ? { ...l, title } : l) });
-    await api(`/swimlanes/${id}`, 'PUT', { title });
+  // ── Move folder ───────────────────────────────────────────────
+  async function handleMove(item: TodoItem, folder_id: string) {
+    if (folder_id === item.folder_id) return;
+    const folder_name = folders.find(f => f.id === folder_id)?.name ?? item.folder_name;
+    const prevFolderId = item.folder_id;
+    const prevFolderName = item.folder_name;
+    setItems(p => p.map(i => i.id === item.id ? { ...i, folder_id, folder_name } : i));
+    try {
+      await apiFetch(`/items/${item.id}`, 'PATCH', { folder_id });
+    } catch {
+      setItems(p => p.map(i => i.id === item.id ? { ...i, folder_id: prevFolderId, folder_name: prevFolderName } : i));
+      setError(item.id, 'Move failed');
+    }
   }
 
-  async function handleDeleteSwimlane(id: number) {
-    if (!window.confirm('Remove this swimlane? Its tasks fall back to the unlaned row.')) return;
-    setBoard(b => b && { ...b, swimlanes: b.swimlanes.filter(l => l.id !== id) });
-    await api(`/swimlanes/${id}`, 'DELETE');
-    await loadBoard();
+  // ── Delete ────────────────────────────────────────────────────
+  async function handleDelete(item: TodoItem) {
+    if (!window.confirm(`Delete "${item.title}"?`)) return;
+    setItems(prev => prev.filter(i => i.id !== item.id));
+    try {
+      await apiFetch(`/items/${item.id}`, 'DELETE');
+    } catch {
+      setItems(prev => [...prev, item]);
+      setError(item.id, 'Delete failed');
+    }
   }
 
-  // Stat-card counts for the header row. "Done" follows the board's own
-  // is_done column flag, so renamed/added columns keep working.
-  const doneColIds = new Set((board?.columns ?? []).filter(c => c.is_done).map(c => c.id));
-  const openTasks = (board?.tasks ?? []).filter(t => !doneColIds.has(t.column_id));
-  const weekAhead = Date.now() + 7 * 24 * 60 * 60 * 1000;
-  const dueSoon = openTasks.filter(t => {
-    if (!t.due_date) return false;
-    const ms = Date.parse(t.due_date);
-    return !Number.isNaN(ms) && ms <= weekAhead;
-  }).length;
-  const highPriority = openTasks.filter(t => t.priority === 'high').length;
-  const doneCount = (board?.tasks ?? []).length - openTasks.length;
-  const stats = [
-    { label: 'Abiertas', en: 'Open', value: openTasks.length, Icon: ListChecks, tone: styles.statCopper },
-    { label: 'Vencen esta semana', en: 'Due this week', value: dueSoon, Icon: CalendarClock, tone: styles.statGold },
-    { label: 'Prioridad alta', en: 'High priority', value: highPriority, Icon: Flame, tone: styles.statPink },
-    { label: 'Hechas', en: 'Done', value: doneCount, Icon: CheckCircle2, tone: styles.statGreen },
-  ];
+  // ── Add item ──────────────────────────────────────────────────
+  async function handleAdd(folder_id: string) {
+    const title = addTitle.trim();
+    if (!title) { setAddingIn(null); return; }
+    const folder_name = folders.find(f => f.id === folder_id)?.name ?? '';
+    const temp: TodoItem = {
+      id: `temp-${Date.now()}`, folder_id, folder_name, title,
+      notes: null, done: false, done_at: null, sort: 9999,
+      source: 'web', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    };
+    setItems(prev => [...prev, temp]);
+    setAddTitle('');
+    setAddingIn(null);
+    try {
+      const created = await apiFetch('/items', 'POST', { folder_id, title });
+      if (created) {
+        setItems(prev => prev.map(i => i.id === temp.id ? { ...i, ...created } : i));
+      }
+    } catch {
+      setItems(prev => prev.filter(i => i.id !== temp.id));
+      setError(folder_id, 'Failed to add item');
+    }
+  }
 
-  if (checking || !board) {
+  // ── Grouping ──────────────────────────────────────────────────
+  const folderOrder = [...folders].sort((a, b) => {
+    if (a.name === 'Other') return 1;
+    if (b.name === 'Other') return -1;
+    return a.name.localeCompare(b.name);
+  });
+
+  function visibleItems(folderId: string) {
+    return items.filter(i => {
+      if (i.folder_id !== folderId) return false;
+      if (filter === 'open') return !i.done;
+      if (filter === 'done') return i.done;
+      return true;
+    });
+  }
+
+  const openCount = items.filter(i => !i.done).length;
+  const doneCount = items.filter(i => i.done).length;
+
+  if (checking) {
     return (
       <div className={styles.page}>
-        <div className={styles.bgPhoto} aria-hidden="true" />
-        <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
-          <div style={{ color: 'rgba(255,250,240,0.85)' }}>Loading…</div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', color: 'rgba(255,250,240,0.7)' }}>
+          Loading…
         </div>
       </div>
     );
@@ -159,66 +215,155 @@ export default function TasksPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.bgPhoto} aria-hidden="true" />
       <header className={styles.header}>
         <div>
           <h1 className={styles.title}><Bi es="Trabajo" en="Work" title /></h1>
-          <p className={styles.subheader}><Bi es={`${board.tasks.length} tarea${board.tasks.length === 1 ? '' : 's'} en el tablero`} en={`${board.tasks.length} task${board.tasks.length === 1 ? '' : 's'} on the board`} inline /></p>
+          <p className={styles.subheader}>
+            <Bi es={`${openCount} pendiente${openCount === 1 ? '' : 's'}`} en={`${openCount} open`} inline />
+            {doneCount > 0 && <> · <Bi es={`${doneCount} hecho${doneCount === 1 ? '' : 's'}`} en={`${doneCount} done`} inline /></>}
+          </p>
         </div>
-        <div className={styles.viewToggle}>
-          <button
-            className={`${styles.viewBtn} ${view === 'board' ? styles.viewBtnActive : ''}`}
-            onClick={() => setView('board')}
-            aria-pressed={view === 'board'}
-          >
-            <Bi es="Tablero" en="Board" inline />
-          </button>
-          <button
-            className={`${styles.viewBtn} ${view === 'list' ? styles.viewBtnActive : ''}`}
-            onClick={() => setView('list')}
-            aria-pressed={view === 'list'}
-          >
-            <Bi es="Lista" en="List" inline />
-          </button>
+        <div className={styles.headerRight}>
+          <div className={styles.filters}>
+            {(['open', 'all', 'done'] as Filter[]).map(f => (
+              <button
+                key={f}
+                className={`${styles.pill} ${filter === f ? styles.pillActive : ''}`}
+                onClick={() => setFilter(f)}
+                aria-pressed={filter === f}
+              >
+                <Bi es={f === 'open' ? 'Abierto' : f === 'done' ? 'Hecho' : 'Todo'} en={f === 'open' ? 'Open' : f === 'done' ? 'Done' : 'All'} inline />
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
-      <div className={styles.statRow}>
-        {stats.map(({ label, en, value, Icon, tone }) => (
-          <div key={label} className={`${styles.statCard} ${tone}`}>
-            <Icon size={18} className={styles.statIcon} />
-            <span className={styles.statValue}><CountUp value={value} /></span>
-            <span className={styles.statLabel}><Bi es={label} en={en} inline /></span>
-          </div>
-        ))}
-      </div>
+      <div className={styles.sections}>
+        {folderOrder.map(folder => {
+          const vis = visibleItems(folder.id);
+          const allInFolder = items.filter(i => i.folder_id === folder.id);
+          const isAddingHere = addingIn === folder.id;
 
-      {view === 'board' ? (
-        <KanbanBoard
-          columns={board.columns}
-          swimlanes={board.swimlanes}
-          tasks={board.tasks}
-          contexts={board.contexts}
-          onCreateTask={handleCreateTask}
-          onMoveTask={handleMoveTask}
-          onDeleteTask={handleDeleteTask}
-          onUpdateDescription={handleUpdateDescription}
-          onAddColumn={handleAddColumn}
-          onRenameColumn={handleRenameColumn}
-          onResizeColumn={handleResizeColumn}
-          onDeleteColumn={handleDeleteColumn}
-          onAddSwimlane={handleAddSwimlane}
-          onRenameSwimlane={handleRenameSwimlane}
-          onDeleteSwimlane={handleDeleteSwimlane}
-        />
-      ) : (
-        <TaskListView
-          columns={board.columns}
-          swimlanes={board.swimlanes}
-          tasks={board.tasks}
-          onDeleteTask={handleDeleteTask}
-        />
-      )}
+          return (
+            <section key={folder.id} className={styles.section}>
+              <div className={styles.sectionHeader}>
+                <span className={styles.sectionName}>{folder.name}</span>
+                <span className={styles.sectionCount}>
+                  {filter === 'all'
+                    ? allInFolder.length
+                    : filter === 'open'
+                    ? allInFolder.filter(i => !i.done).length
+                    : allInFolder.filter(i => i.done).length}
+                </span>
+              </div>
+
+              {vis.length === 0 && !isAddingHere && (
+                <p className={styles.sectionEmpty}>
+                  {filter === 'done' ? 'No done items' : 'Nothing here'}
+                </p>
+              )}
+
+              {vis.map(item => {
+                const isExpanded = expanded.has(item.id);
+                return (
+                  <div key={item.id} className={styles.item}>
+                    <div className={styles.itemRow}>
+                      <div className={styles.checkWrap}>
+                        <input
+                          type="checkbox"
+                          className={styles.check}
+                          checked={item.done}
+                          onChange={() => handleToggle(item)}
+                          aria-label={item.done ? `Mark "${item.title}" open` : `Mark "${item.title}" done`}
+                        />
+                      </div>
+                      <div className={styles.itemBody}>
+                        <span
+                          className={`${styles.itemTitle} ${item.done ? styles.itemTitleDone : ''}`}
+                          onClick={() => setExpanded(s => { const n = new Set(s); n.has(item.id) ? n.delete(item.id) : n.add(item.id); return n; })}
+                        >
+                          {item.title}
+                        </span>
+                        {errors[item.id] && <p className={styles.itemError}>{errors[item.id]}</p>}
+                      </div>
+                      <div className={styles.itemActions}>
+                        <button
+                          className={styles.actionBtn}
+                          onClick={() => setExpanded(s => { const n = new Set(s); n.has(item.id) ? n.delete(item.id) : n.add(item.id); return n; })}
+                          aria-label={isExpanded ? 'Collapse' : 'Expand notes'}
+                          title={isExpanded ? 'Collapse' : 'Notes / Move'}
+                        >
+                          {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                        </button>
+                        <button
+                          className={`${styles.actionBtn} ${styles.actionBtnDanger}`}
+                          onClick={() => handleDelete(item)}
+                          aria-label={`Delete "${item.title}"`}
+                          title="Delete"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className={styles.expandArea}>
+                        <textarea
+                          className={styles.notesInput}
+                          defaultValue={item.notes ?? ''}
+                          placeholder="Notes…"
+                          onBlur={e => handleNotesSave(item, e.currentTarget.value)}
+                          rows={3}
+                        />
+                        <div className={styles.expandMeta}>
+                          <span className={styles.metaLabel}>Folder</span>
+                          <select
+                            className={styles.folderSelect}
+                            value={item.folder_id}
+                            onChange={e => handleMove(item, e.target.value)}
+                          >
+                            {folderOrder.map(f => (
+                              <option key={f.id} value={f.id}>{f.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {errors[folder.id] && (
+                <p className={styles.itemError} style={{ padding: '0.3rem 0.5rem' }}>{errors[folder.id]}</p>
+              )}
+
+              {/* Add item row */}
+              {isAddingHere ? (
+                <div className={styles.addRow}>
+                  <input
+                    ref={addInputRef}
+                    className={styles.addInput}
+                    value={addTitle}
+                    onChange={e => setAddTitle(e.target.value)}
+                    placeholder="New item…"
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') handleAdd(folder.id);
+                      if (e.key === 'Escape') { setAddingIn(null); setAddTitle(''); }
+                    }}
+                    onBlur={() => { if (!addTitle.trim()) { setAddingIn(null); } }}
+                  />
+                  <button className={styles.addBtn} onClick={() => handleAdd(folder.id)}>Add</button>
+                </div>
+              ) : (
+                <button className={styles.addTrigger} onClick={() => setAddingIn(folder.id)}>
+                  + Add item
+                </button>
+              )}
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }
