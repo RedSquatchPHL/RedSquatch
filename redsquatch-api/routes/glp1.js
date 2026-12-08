@@ -437,9 +437,34 @@ function makeRouter(db) {
     res.status(401).json({ error: 'Unauthorized' });
   }
 
+  // Below this, an entry (water, energy drink, black coffee…) doesn't break a fast.
+  const FAST_BREAK_KCAL = 50;
+  // `calories` unknown on a food row counts as breaking; unknown on a drink doesn't.
+  const breaksFast = (calories, isFood) =>
+    calories == null || calories === '' ? isFood : Number(calories) >= FAST_BREAK_KCAL;
+
+  // A significant-calorie entry breaks a running fast: end the active session at the moment the
+  // entry was logged. Skips entries logged before the fast began (backfills), so a
+  // late-logged breakfast from yesterday can't close today's fast.
+  async function endFastAtEntry(q, clientId, loggedAt) {
+    const at = new Date(loggedAt);
+    if (isNaN(at.getTime())) return;
+    const r = await q.query(
+      `UPDATE glp1_fasting_sessions SET ended_at = $2
+       WHERE client_id = $1 AND ended_at IS NULL AND started_at <= $2
+       RETURNING id`,
+      [clientId, at.toISOString()]
+    );
+    for (const row of r.rows) {
+      const key = `${clientId}-${row.id}`;
+      const handle = fastingTimers.get(key);
+      if (handle) { clearTimeout(handle); fastingTimers.delete(key); }
+    }
+  }
+
   // Generic list/create/update/delete for the four itemised logs. `cols` maps the
   // body field names to columns; `at` is the timestamp column, which also sorts.
-  function crud(path, table, at, cols, validate) {
+  function crud(path, table, at, cols, validate, afterCreate) {
     const colNames = [at, ...cols];
 
     router.get(path, auth, async (req, res) => {
@@ -467,6 +492,7 @@ function makeRouter(db) {
           `INSERT INTO ${table} (client_id, ${colNames.join(', ')}) VALUES ($1, ${placeholders}) RETURNING *`,
           [clientId, ...values]
         );
+        if (afterCreate) await afterCreate(clientId, req.body);
         res.status(201).json(result.rows[0]);
       } catch (err) {
         console.error(`GLP-1 ${path} create error:`, err.message);
@@ -551,7 +577,8 @@ function makeRouter(db) {
 
   crud('/weight', 'glp1_weight_entries', 'measured_at', ['weight_lb', 'notes'], validateWeight);
   crud('/hydration', 'glp1_hydration_entries', 'logged_at', ['ounces', 'drink_name', 'notes'], validateHydration);
-  crud('/protein', 'glp1_protein_entries', 'logged_at', ['grams', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'food_name', 'notes', 'meal_category'], validateProtein);
+  crud('/protein', 'glp1_protein_entries', 'logged_at', ['grams', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'food_name', 'notes', 'meal_category'], validateProtein,
+    (clientId, body) => breaksFast(body.calories, true) ? endFastAtEntry(db, clientId, body.logged_at) : null);
   // GET /foods merges saved glp1_foods with meal_plan entries that have macros set.
   // Meal plan items appear with per-serving macros (totals ÷ total_servings) so the
   // intake form's existing "servings × per-serving" scaling works without change.
@@ -695,6 +722,10 @@ function makeRouter(db) {
           `INSERT INTO glp1_protein_entries (client_id, logged_at, grams, fat_g, carbs_g, calories, food_name, fiber_g, meal_category) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [clientId, logged_at, it.grams, it.fat_g ?? null, it.carbs_g ?? null, it.calories ?? null, it.food_name ?? null, it.fiber_g ?? null, it.meal_category ?? null]
         );
+      }
+      // Water and low-calorie drinks don't break a fast; anything with real calories does.
+      if (items.some(it => it.kind === 'food' ? breaksFast(it.calories, true) : breaksFast(it.macros?.calories, false))) {
+        await endFastAtEntry(client, clientId, logged_at);
       }
       await client.query('COMMIT');
       res.status(201).json({ saved: items.length });
