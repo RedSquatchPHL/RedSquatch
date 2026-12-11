@@ -1,0 +1,6 @@
+[Unit]
+Description=Temporary reboot and update page on Tailscale
+After=tailscaled.service
+
+[Service]
+ExecStart=/usr/local/sbin/reboot-notify serve

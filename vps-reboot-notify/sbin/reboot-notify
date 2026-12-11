@@ -1,0 +1,365 @@
+#!/usr/bin/python3
+"""Warn before a scheduled reboot and offer "reboot now" / "cancel" / updates over Tailscale.
+
+Usage: reboot-notify open | warn | serve | test | job check|upgrade|upgrade-reboot|weekly|docker
+"""
+import html
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+CONFIG = Path("/etc/reboot-notify/config.env")
+SCHEDULED = Path("/run/systemd/shutdown/scheduled")
+SERVE_SECONDS = 3600
+REBOOT_REQUIRED = Path("/var/run/reboot-required")
+LAST_RESULT = Path("/var/lib/reboot-notify/last-result.txt")
+JOB_UNIT = "reboot-notify-job"
+JOBS = ("check", "upgrade", "upgrade-reboot", "weekly", "docker")
+SETTLE_SECONDS = 120
+APT_PREFERENCES = Path("/etc/apt/preferences")
+REBOOT_DELAY = {"upgrade-reboot": 1, "weekly": 5, "docker": 5}
+# Priority -1 means apt will not install anything from Docker's repository.
+HOLD_DOCKER = "Package: *\nPin: release o=Docker\nPin-Priority: -1\n"
+CSRF = secrets.token_urlsafe(32)
+
+
+def load_config():
+    cfg = {}
+    for line in CONFIG.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            cfg[key.strip()] = value.strip().strip("\"'")
+    return cfg
+
+
+def minutes_until_reboot():
+    """Minutes until the scheduled reboot, or None if no reboot is scheduled."""
+    try:
+        data = dict(l.split("=", 1) for l in SCHEDULED.read_text().splitlines() if "=" in l)
+    except FileNotFoundError:
+        return None
+    if data.get("MODE") != "reboot":
+        return None
+    return max(0, round((int(data["USEC"]) / 1e6 - time.time()) / 60))
+
+
+def build_notification(minutes):
+    """Decide what the warning says and how loudly it arrives.
+
+    priority: -1 silent, 0 normal (respects Pushover quiet hours),
+              1 high (breaks through quiet hours).
+
+    TODO(you): tune this to taste. The default below is deliberately gentle.
+    """
+    return {
+        "title": "VPS reboot scheduled",
+        "message": f"Rebooting in about {minutes} min to finish updates.",
+        "priority": 0,
+    }
+
+
+def send(cfg, note, link=False):
+    if not cfg.get("PUSHOVER_TOKEN") or not cfg.get("PUSHOVER_USER"):
+        sys.exit(f"Pushover keys are missing from {CONFIG}")
+    fields = {
+        "token": cfg["PUSHOVER_TOKEN"],
+        "user": cfg["PUSHOVER_USER"],
+        **note,
+    }
+    if link:  # only alerts that involve a reboot or open the page carry the link
+        fields["url"] = f"http://{cfg['BIND_IP']}:{cfg['PORT']}/"
+        fields["url_title"] = "Reboot now or cancel (needs Tailscale)"
+    body = urllib.parse.urlencode(fields).encode()
+    with urllib.request.urlopen("https://api.pushover.net/1/messages.json", body, timeout=20) as r:
+        print(f"Pushover accepted the message (HTTP {r.status})")
+
+
+def start_button():
+    subprocess.run(["systemctl", "restart", "reboot-notify-button.service"], check=True)
+
+
+def apt(*args):
+    """Run apt-get without prompts. Returns (succeeded, output)."""
+    cmd = ["apt-get", "-o", "DPkg::Lock::Timeout=600", *args]
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8"}
+    result = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(result.stdout, flush=True)
+    return result.returncode == 0, result.stdout
+
+
+def docker_hold_options(path):
+    """apt options that hold Docker back for this run only; no lasting changes."""
+    existing = APT_PREFERENCES.read_text() + "\n" if APT_PREFERENCES.exists() else ""
+    path.write_text(existing + HOLD_DOCKER)
+    path.chmod(0o644)
+    return ["-o", f"Dir::Etc::Preferences={path}"]
+
+
+def pending_packages(*options):
+    ok, out = apt(*options, "-s", "upgrade", "--with-new-pkgs")
+    if not ok:
+        raise RuntimeError("could not list upgrades")
+    return [line.split()[1] for line in out.splitlines() if line.startswith("Inst ")]
+
+
+def describe(packages):
+    if not packages:
+        return "Nothing to upgrade."
+    text = f"{len(packages)} package(s): {', '.join(packages[:20])}"
+    if len(packages) > 20:
+        text += f" and {len(packages) - 20} more"
+    if any(p.startswith(("docker", "containerd")) for p in packages):
+        text += ". Includes Docker: containers may restart."
+    return text
+
+
+def run_job(name, options=()):
+    """Return (title, message, reboot_wanted) for a check or upgrade."""
+    if not apt("-o", "APT::Update::Error-Mode=any", "update")[0]:
+        return "Update FAILED", "apt update failed. Nothing was upgraded.", False
+    packages = pending_packages(*options)
+    docker = [p for p in pending_packages() if p not in packages] if options else []
+    if name == "check":
+        return "Update check", describe(packages), False
+    ok, _ = apt(*options, "-y", "-o", "Dpkg::Options::=--force-confdef",
+                "-o", "Dpkg::Options::=--force-confold", "upgrade", "--with-new-pkgs")
+    if not ok:
+        return "Upgrade FAILED", f"See: journalctl -u {JOB_UNIT}. No reboot.", False
+    left = pending_packages(*options)
+    message = f"Upgraded {len(set(packages) - set(left))} package(s)."
+    if left:
+        message += f" Held back: {', '.join(left[:10])}."
+    if docker:
+        message += f" Docker updates waiting: {', '.join(docker[:10])}."
+    reboot = False
+    if REBOOT_REQUIRED.exists():
+        reboot = name in ("upgrade-reboot", "weekly")
+        delay = f"{REBOOT_DELAY[name]} minute(s)" if reboot else ""
+        message += f" Rebooting in {delay}." if reboot else " A reboot is required."
+    else:
+        message += " No reboot needed."
+    return "Upgrade finished", message, reboot
+
+
+def running_containers():
+    out = subprocess.run(["docker", "ps", "--format", "{{.Names}} {{.Status}}"],
+                         check=True, text=True, capture_output=True).stdout
+    return dict(line.split(" ", 1) for line in out.splitlines() if line)
+
+
+def run_docker_job(cfg, options):
+    """Upgrade only what the weekly run holds back. Returns None if nothing is waiting."""
+    if not apt("-o", "APT::Update::Error-Mode=any", "update")[0]:
+        return "Docker update FAILED", "apt update failed. Nothing was upgraded.", False
+    others = pending_packages(*options)
+    docker = [p for p in pending_packages() if p not in others]
+    if not docker:
+        return None
+    before = set(running_containers())
+    auto = set(subprocess.run(["apt-mark", "showauto"], check=True, text=True,
+                              capture_output=True).stdout.split())
+    send(cfg, {"title": "Docker upgrade starting",
+               "message": f"Containers may restart: {', '.join(docker)}"[:1024], "priority": 0})
+    ok, _ = apt("-y", "-o", "Dpkg::Options::=--force-confdef",
+                "-o", "Dpkg::Options::=--force-confold", "install", "--only-upgrade", *docker)
+    # Naming a package marks it as manually installed; put the automatic ones back.
+    restore = [p for p in docker if p in auto]
+    if restore:
+        subprocess.run(["apt-mark", "auto", *restore])
+    time.sleep(SETTLE_SECONDS)
+    after = running_containers()
+    missing = sorted(before - set(after))
+    unhealthy = sorted(n for n, status in after.items() if "unhealthy" in status)
+    message = f"Upgraded: {', '.join(docker)}." if ok else f"See: journalctl -u {JOB_UNIT}."
+    message += (f" NOT running: {', '.join(missing)}." if missing
+                else f" All {len(before)} containers are running.")
+    if unhealthy:
+        message += f" Unhealthy: {', '.join(unhealthy)}."
+    reboot = ok and not missing and REBOOT_REQUIRED.exists()
+    if reboot:
+        message += " Rebooting in 5 minute(s)."
+    good = ok and not missing and not unhealthy
+    return "Docker upgrade finished" if good else "Docker upgrade NEEDS ATTENTION", message, reboot
+
+
+def job(cfg, name):
+    try:
+        if name in ("weekly", "docker"):
+            with tempfile.TemporaryDirectory() as tmp:
+                os.chmod(tmp, 0o755)
+                options = docker_hold_options(Path(tmp) / "preferences")
+                result = run_job(name, options) if name == "weekly" else run_docker_job(cfg, options)
+        else:
+            result = run_job(name)
+        if result is None:
+            print("No Docker updates waiting; staying quiet.")
+            return
+        title, message, reboot = result
+    except Exception as error:
+        title, message, reboot = "Job FAILED", f"{type(error).__name__}: {error}", False
+    LAST_RESULT.parent.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    LAST_RESULT.write_text(f"{stamp} - {title}. {message}")
+    if reboot:
+        subprocess.run(["shutdown", "-r", f"+{REBOOT_DELAY[name]}"], check=True)
+        if name in ("weekly", "docker"):
+            start_button()  # so the message's link can cancel or reboot now
+    send(cfg, {"title": title, "message": message[:1024], "priority": 0}, link=reboot)
+
+
+def job_running():
+    return subprocess.run(["systemctl", "is-active", "--quiet", JOB_UNIT]).returncode == 0
+
+
+def launch_job(name):
+    """Start a job as its own systemd unit; False if one is already running."""
+    return subprocess.run(["systemd-run", "--collect", f"--unit={JOB_UNIT}",
+                           "/usr/local/sbin/reboot-notify", "job", name]).returncode == 0
+
+
+def page_status():
+    minutes = minutes_until_reboot()
+    lines = ["No reboot is scheduled." if minutes is None else f"Reboot scheduled in about {minutes} min."]
+    if REBOOT_REQUIRED.exists():
+        lines.append("Installed updates require a reboot.")
+    if job_running():
+        lines.append("An update job is running.")
+    if LAST_RESULT.exists():
+        lines.append("Last job: " + LAST_RESULT.read_text())
+    return "<br>".join(html.escape(line) for line in lines)
+
+
+PAGE = """<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VPS control</title>
+<style>body{{font:18px system-ui;margin:24px;color-scheme:light dark}}
+button{{font:inherit;width:100%;padding:18px;margin:8px 0}}</style>
+<h1>VPS control</h1><p>{status}</p>
+<h2>Updates</h2>
+<form method="post" action="/check"><input type="hidden" name="csrf" value="{csrf}">
+<button>Check for updates</button></form>
+<form method="post" action="/upgrade"><input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="confirm" value="yes" required> Yes, upgrade (Docker updates restart containers)</label><br>
+<label><input type="checkbox" name="reboot" value="yes"> Reboot afterwards if needed</label>
+<button>Upgrade</button></form>
+<h2>Reboot</h2>
+<form method="post" action="/reboot"><input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="confirm" value="yes" required> Yes, take every service down and reboot</label>
+<button>Reboot now</button></form>
+<form method="post" action="/cancel"><input type="hidden" name="csrf" value="{csrf}">
+<button>Cancel scheduled reboot</button></form>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    cfg = {}
+
+    def reply(self, code, text):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def host_ok(self):
+        return self.headers.get("Host") == f"{self.cfg['BIND_IP']}:{self.cfg['PORT']}"
+
+    def allowed(self):
+        clients = self.cfg.get("ALLOWED_CLIENTS", "").replace(",", " ").split()
+        return self.client_address[0] in clients
+
+    def do_GET(self):
+        # Viewing never changes anything. The server's own address may view, for testing.
+        own = self.client_address[0] == self.cfg["BIND_IP"]
+        if not (self.host_ok() and (self.allowed() or own)):
+            return self.reply(403, "Not allowed")
+        self.reply(200, PAGE.format(status=page_status(), csrf=CSRF))
+
+    def do_POST(self):
+        if not (self.host_ok() and self.allowed()):
+            return self.reply(403, "Not allowed")
+        length = max(0, min(int(self.headers.get("Content-Length") or 0), 1000))
+        form = urllib.parse.parse_qs(self.rfile.read(length).decode())
+        if not secrets.compare_digest(form.get("csrf", [""])[0].encode(), CSRF.encode()):
+            return self.reply(403, "Page expired. Reload and try again.")
+        if self.path == "/reboot":
+            if form.get("confirm") != ["yes"]:
+                return self.reply(400, "Tick the checkbox, then press Reboot now.")
+            print(f"Reboot requested by {self.client_address[0]}", flush=True)
+            self.reply(200, "Rebooting now.")
+            subprocess.Popen(["systemctl", "reboot"])
+        elif self.path == "/cancel":
+            print(f"Cancel requested by {self.client_address[0]}", flush=True)
+            result = subprocess.run(["shutdown", "-c"])
+            ok = result.returncode == 0 and minutes_until_reboot() is None
+            self.reply(200 if ok else 500, "Scheduled reboot is cancelled." if ok else "Cancel failed.")
+        elif self.path in ("/check", "/upgrade"):
+            name = "check"
+            if self.path == "/upgrade":
+                if form.get("confirm") != ["yes"]:
+                    return self.reply(400, "Tick the confirm checkbox, then press Upgrade.")
+                name = "upgrade-reboot" if form.get("reboot") == ["yes"] else "upgrade"
+            print(f"Job '{name}' requested by {self.client_address[0]}", flush=True)
+            if launch_job(name):
+                self.reply(200, 'Started. Pushover will send the result. <a href="/">Back</a>')
+            else:
+                self.reply(409, 'Could not start; a job may already be running. <a href="/">Back</a>')
+        else:
+            self.reply(404, "Not found")
+
+
+def serve(cfg):
+    Handler.cfg = cfg
+    server = HTTPServer((cfg["BIND_IP"], int(cfg["PORT"])), Handler)
+    server.timeout = 5
+    Handler.timeout = 10
+    threading.Timer(SERVE_SECONDS, server.shutdown).start()
+    server.serve_forever()
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["job"] and len(args) == 2 and args[1] in JOBS:
+        job(load_config(), args[1])
+        return
+    command = args[0] if len(args) == 1 else ""
+    if command not in ("open", "warn", "serve", "test"):
+        sys.exit(__doc__)
+    cfg = load_config()
+    if command == "serve":
+        serve(cfg)
+        return
+    if command == "open":
+        start_button()
+        send(cfg, {"title": "VPS control page",
+                   "message": "Open for one hour: check, upgrade or reboot.",
+                   "priority": 0}, link=True)
+        return
+    minutes = minutes_until_reboot()
+    if command == "warn":
+        if minutes is None:
+            print("No reboot scheduled; staying quiet.")
+            return
+        start_button()
+        send(cfg, build_notification(minutes), link=True)
+    else:
+        start_button()
+        send(cfg, {"title": "Test: reboot notifier",
+                   "message": "Test only. No reboot is scheduled by this message, "
+                              "but the buttons on the page are real.",
+                   "priority": 0}, link=True)
+
+
+if __name__ == "__main__":
+    main()

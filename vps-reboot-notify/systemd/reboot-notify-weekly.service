@@ -1,0 +1,8 @@
+[Unit]
+Description=Start the weekly upgrade (Docker held back)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-run --collect --unit=reboot-notify-job /usr/local/sbin/reboot-notify job weekly

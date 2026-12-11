@@ -1,0 +1,9 @@
+[Unit]
+Description=Docker upgrade, Thursdays 6:00 PM Eastern
+
+[Timer]
+OnCalendar=Thu *-*-* 18:00:00 America/New_York
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

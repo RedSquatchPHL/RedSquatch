@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly upgrade, Sundays 3:00 AM Eastern
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00 America/New_York
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
