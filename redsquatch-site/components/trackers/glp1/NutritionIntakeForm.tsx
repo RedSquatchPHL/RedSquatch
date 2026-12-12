@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin } from 'lucide-react';
+import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple } from 'lucide-react';
 import {
   useEntries, glp1Fetch, num, dayKey,
   inputStyle, panelStyle, primaryBtn, ghostBtn,
@@ -10,12 +10,13 @@ import {
 
 interface UsdaResult { fdcId: number; description: string; serving: string | null; protein: number; fat: number; carbs: number; calories: number }
 
-type MealCategory = 'cooked' | 'packaged' | 'restaurant';
+type MealCategory = 'cooked' | 'packaged' | 'restaurant' | 'whole';
 
 const MEAL_CATEGORIES: { key: MealCategory; label: string; Icon: React.ElementType }[] = [
   { key: 'cooked', label: 'Cooked', Icon: Flame },
   { key: 'packaged', label: 'Pre-packaged', Icon: Package },
   { key: 'restaurant', label: 'Restaurant', Icon: MapPin },
+  { key: 'whole', label: 'Whole food', Icon: Apple },
 ];
 
 interface FoodRow {

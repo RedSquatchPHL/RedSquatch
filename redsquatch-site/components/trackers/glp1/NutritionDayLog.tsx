@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Droplets, Utensils, Pencil, Trash2, Check, X, Flame, Package, MapPin } from 'lucide-react';
+import { Droplets, Utensils, Pencil, Trash2, Check, X, Flame, Package, MapPin, Apple } from 'lucide-react';
 import { num, dayKey, toLocalInput, inputStyle, ghostBtn, primaryBtn, Field } from './shared';
 
 export interface HydrationRow { id: number; logged_at: string; ounces: string | number; drink_name: string | null; notes: string | null }
@@ -12,15 +12,16 @@ export interface ProteinRow {
   fiber_g: string | number | null; meal_category: string | null;
 }
 
-type CatFilter = 'cooked' | 'packaged' | 'restaurant' | null;
+type CatFilter = 'cooked' | 'packaged' | 'restaurant' | 'whole' | null;
 
-const CAT_LABEL: Record<string, string> = { cooked: 'Cooked', packaged: 'Pre-packaged', restaurant: 'Restaurant' };
+const CAT_LABEL: Record<string, string> = { cooked: 'Cooked', packaged: 'Pre-packaged', restaurant: 'Restaurant', whole: 'Whole food' };
 const CAT_COLOR: Record<string, string> = {
   cooked: 'var(--rs-ok)',
   packaged: 'var(--rs-info)',
   restaurant: 'var(--rs-warn)',
+  whole: 'var(--rs-accent, var(--rs-ok))',
 };
-const CAT_ICON: Record<string, React.ElementType> = { cooked: Flame, packaged: Package, restaurant: MapPin };
+const CAT_ICON: Record<string, React.ElementType> = { cooked: Flame, packaged: Package, restaurant: MapPin, whole: Apple };
 
 interface Entries<T> {
   entries: T[];
@@ -64,7 +65,7 @@ export default function NutritionDayLog({ day, hydration, protein }: {
 
   const foodItems = items.filter(i => i.type === 'f');
   const categorizedFoodItems = foodItems.filter(i => (i.row as ProteinRow).meal_category);
-  const catCounts = (['cooked', 'packaged', 'restaurant'] as const).map(cat => ({
+  const catCounts = (['cooked', 'packaged', 'restaurant', 'whole'] as const).map(cat => ({
     cat, count: foodItems.filter(i => (i.row as ProteinRow).meal_category === cat).length,
   }));
   const visibleItems = catFilter ? items.filter(i => i.type !== 'f' || (i.row as ProteinRow).meal_category === catFilter) : items;
@@ -183,6 +184,7 @@ export default function NutritionDayLog({ day, hydration, protein }: {
                           <option value="cooked">Cooked</option>
                           <option value="packaged">Pre-packaged</option>
                           <option value="restaurant">Restaurant</option>
+                          <option value="whole">Whole food</option>
                         </select>
                       </Field>
                     </>}
