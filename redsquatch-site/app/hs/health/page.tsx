@@ -3,19 +3,20 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { API } from '@/lib/api';
-import { HeartPulse, Scale, Syringe, Utensils, Timer, UtensilsCrossed, ChevronDown, ChevronUp } from 'lucide-react';
+import { HeartPulse, Scale, Syringe, Utensils, Timer, UtensilsCrossed, Table2, ChevronDown, ChevronUp } from 'lucide-react';
 import AppletModal from '@/components/AppletModal';
 import BloodPressureTracker from '@/components/trackers/BloodPressureTracker';
 import WeightBmiTracker from '@/components/trackers/glp1/WeightBmiTracker';
 import NutritionHub from '@/components/trackers/glp1/NutritionHub';
 import InjectionsHub from '@/components/trackers/glp1/InjectionsHub';
 import FastingTracker from '@/components/trackers/glp1/FastingTracker';
+import ProviderTable from '@/components/trackers/glp1/ProviderTable';
 import CopperPanel from '@/components/cenote/CopperPanel';
 import PageLoader from '@/components/ui/PageLoader';
 import HealthCountdown from '@/components/HealthCountdown';
 import FastingWidget from '@/components/FastingWidget';
 
-type Applet = 'blood_pressure' | 'weight' | 'nutrition' | 'injections' | 'fasting' | null;
+type Applet = 'blood_pressure' | 'weight' | 'nutrition' | 'injections' | 'fasting' | 'providers' | null;
 type Person = 'me' | 'declan' | 'denise';
 
 const PEOPLE: { key: Person; label: string }[] = [
@@ -144,6 +145,7 @@ export default function HSHealthPage() {
             { key: 'nutrition' as const, label: 'Nutrition', description: 'Log drinks and meals with macros, and track water and protein against your goals with 14-day trends', icon: Utensils },
             { key: 'injections' as const, label: 'Injections & Drug Levels', description: 'Dose log, body-map site rotation, injection history, and estimated active medication', icon: Syringe },
             { key: 'fasting' as const, label: 'Fasting Tracker', description: 'Start and stop fasts, choose your protocol, and track elapsed time', icon: Timer },
+            { key: 'providers' as const, label: 'GLP-1 Providers', description: 'Compare provider fees, monthly cost, dose-increase and annual fees, and Trustpilot ratings', icon: Table2 },
           ]).map((t) => (
             <button
               key={t.key}
@@ -180,6 +182,10 @@ export default function HSHealthPage() {
 
         <AppletModal isOpen={activeApplet === 'injections'} title="Injections & Drug Levels" onClose={() => setActiveApplet(null)} wide>
           <InjectionsHub />
+        </AppletModal>
+
+        <AppletModal isOpen={activeApplet === 'providers'} title="GLP-1 Providers" onClose={() => setActiveApplet(null)} wide>
+          <ProviderTable />
         </AppletModal>
 
         <AppletModal isOpen={activeApplet === 'fasting'} title="Fasting Tracker" onClose={() => setActiveApplet(null)}>
