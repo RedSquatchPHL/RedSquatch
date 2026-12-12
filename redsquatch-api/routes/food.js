@@ -6,7 +6,7 @@
 // Same { runMigrations(db), makeRouter(db) } shape as the other route modules.
 
 const VALID_MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
-const VALID_MEAL_CATEGORIES = ['cooked', 'packaged', 'restaurant'];
+const VALID_MEAL_CATEGORIES = ['cooked', 'packaged', 'restaurant', 'whole'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const SCHEMA_STATEMENTS = [

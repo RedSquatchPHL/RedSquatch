@@ -312,6 +312,7 @@ function PlannerModule() {
           <option value="cooked">Cooked</option>
           <option value="packaged">Pre-packaged</option>
           <option value="restaurant">Restaurant</option>
+          <option value="whole">Whole food</option>
         </select>
         <label className="flex items-center gap-2 text-xs font-mono sm:col-span-2" style={{ color: 'var(--rs-ink-muted)' }}>
           <input type="checkbox" checked={draft.in_paprika} onChange={e => setDraft(d => ({ ...d, in_paprika: e.target.checked }))} />
