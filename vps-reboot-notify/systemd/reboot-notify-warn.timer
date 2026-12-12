@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a scheduled reboot 5 minutes before 09:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 08:55:00 UTC
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
