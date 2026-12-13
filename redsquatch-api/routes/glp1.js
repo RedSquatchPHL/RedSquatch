@@ -94,6 +94,19 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE glp1_profile ADD COLUMN IF NOT EXISTS countdown_label VARCHAR(120)`,
   `ALTER TABLE glp1_protein_entries ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
   `ALTER TABLE glp1_foods ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
+  // GLP-1 provider comparison table (pricing / fees / reviews per provider).
+  `CREATE TABLE IF NOT EXISTS glp1_providers (
+    id                  SERIAL PRIMARY KEY,
+    client_id           INTEGER NOT NULL REFERENCES client_users(id) ON DELETE CASCADE,
+    name                VARCHAR(120) NOT NULL,
+    monthly_fee         NUMERIC(8,2),
+    dose_increase_fee   BOOLEAN NOT NULL DEFAULT FALSE,
+    trustpilot          NUMERIC(2,1),
+    cost_per_month      NUMERIC(8,2),
+    annual_fee          BOOLEAN NOT NULL DEFAULT FALSE,
+    annual_fee_cost     NUMERIC(8,2),
+    created_at          TIMESTAMP DEFAULT NOW()
+  )`,
   `CREATE TABLE IF NOT EXISTS glp1_fasting_sessions (
     id           SERIAL PRIMARY KEY,
     client_id    INTEGER NOT NULL REFERENCES client_users(id) ON DELETE CASCADE,
@@ -389,6 +402,17 @@ function validateFood(b) {
   return null;
 }
 
+function validateProvider(b) {
+  if (typeof b?.name !== 'string' || !b.name.trim() || b.name.length > 120) return 'name is required (120 characters or fewer)';
+  if (!optNum(b.monthly_fee, 0, 100000)) return 'monthly_fee must be between 0 and 100000';
+  if (!optNum(b.cost_per_month, 0, 100000)) return 'cost_per_month must be between 0 and 100000';
+  if (!optNum(b.trustpilot, 0, 5)) return 'trustpilot must be between 0 and 5';
+  if (!optNum(b.annual_fee_cost, 0, 100000)) return 'annual_fee_cost must be between 0 and 100000';
+  if (typeof b.dose_increase_fee !== 'boolean') return 'dose_increase_fee must be true or false';
+  if (typeof b.annual_fee !== 'boolean') return 'annual_fee must be true or false';
+  return null;
+}
+
 function validateInjection(b) {
   if (!VALID_MEDICATIONS.includes(b?.medication)) return `medication must be one of ${VALID_MEDICATIONS.join(', ')}`;
   if (!isNum(b.dose_mg, 0.01, 100)) return 'dose_mg must be between 0.01 and 100';
@@ -623,6 +647,8 @@ function makeRouter(db) {
   // The foods list sorts client-side (alphabetical, case-insensitive); `name` here is
   // only the crud helper's sort column. The GET above overrides the crud-generated GET.
   crud('/foods', 'glp1_foods', 'name', ['serving', 'volume_oz', 'protein_g', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'meal_category'], validateFood);
+  // Providers list sorts client-side (by name); `name` is only the crud helper's sort column.
+  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost'], validateProvider);
   crud('/injections', 'glp1_injections', 'injected_at', ['medication', 'dose_mg', 'site', 'notes'], validateInjection);
 
   // GET /foods/frequent — saved drinks (volume_oz IS NOT NULL) sorted by how often
