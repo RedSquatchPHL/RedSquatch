@@ -122,8 +122,8 @@ export default function ProviderTable() {
   if (loading) return <Loading />;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-4 items-start">
-    <div className="flex-1 min-w-0 w-full space-y-4">
+    <div className="space-y-4">
+    <div className="min-w-0 w-full space-y-4">
       <ModuleHeader title="GLP-1 Providers" blurb="Compare fees, pricing, and reviews across providers." error={error} />
 
       {editingId !== null && (
