@@ -135,10 +135,16 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     return q ? sortedDrinks.filter(d => d.name.toLowerCase().includes(q)) : sortedDrinks;
   }, [sortedDrinks, drink]);
   const pickedDrink = sortedDrinks.find(d => d.id === pickedDrinkId) ?? null;
+  // With a meal category chosen, the saved-foods list only shows foods tagged with it.
+  const categoryFoods = useMemo(
+    () => (mealCategory ? sortedFoods.filter(f => f.meal_category === mealCategory) : sortedFoods),
+    [sortedFoods, mealCategory],
+  );
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? sortedFoods.filter(f => f.name.toLowerCase().includes(q)) : sortedFoods;
-  }, [sortedFoods, search]);
+    return q ? categoryFoods.filter(f => f.name.toLowerCase().includes(q)) : categoryFoods;
+  }, [categoryFoods, search]);
+  const categoryLabel = MEAL_CATEGORIES.find(c => c.key === mealCategory)?.label ?? null;
 
   const picked = sortedFoods.find(f => fKey(f) === pickedKey) ?? null;
 
@@ -435,8 +441,17 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                   <>
                     <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Type to narrow the list…" aria-label="Search saved foods"
                       className="w-full sm:max-w-sm border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded mb-2" style={inputStyle} />
+                    {categoryLabel && (
+                      <p className="text-xs mb-2" style={muted}>
+                        Showing {categoryLabel} foods only ({categoryFoods.length}). Tap {categoryLabel} again to see all {sortedFoods.length}.
+                      </p>
+                    )}
                     <ul className="max-h-56 sm:max-h-48 overflow-y-auto rounded-md" style={{ border: '1px solid rgba(var(--rs-edge-rgb),0.3)' }}>
-                      {matches.length === 0 && <li className="px-3 py-2 text-xs" style={muted}>No match.</li>}
+                      {matches.length === 0 && (
+                        <li className="px-3 py-2 text-xs" style={muted}>
+                          {categoryLabel && categoryFoods.length === 0 ? `No saved ${categoryLabel} foods yet.` : 'No match.'}
+                        </li>
+                      )}
                       {matches.map(f => (
                         <li key={fKey(f)}>
                           <button type="button" onClick={() => { setPickedKey(fKey(f)); if (f.meal_category) setMealCategory(f.meal_category as MealCategory); }} aria-pressed={pickedKey === fKey(f)}
