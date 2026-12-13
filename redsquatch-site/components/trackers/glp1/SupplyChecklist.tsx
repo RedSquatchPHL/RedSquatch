@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, ChevronDown, ChevronRight } from 'lucide-react';
 import { panelStyle } from './shared';
 
 // Supplies for drawing up and injecting from a vial (vs. a pre-filled pen / autoinjector).
@@ -30,6 +30,8 @@ const STORAGE_KEY = 'rs-glp1-supplies';
 
 export default function SupplyChecklist() {
   const [done, setDone] = useState<Record<string, boolean>>({});
+  const [openSupplies, setOpenSupplies] = useState(false);
+  const [openSources, setOpenSources] = useState(false);
 
   useEffect(() => {
     try { setDone(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')); } catch { /* ignore bad data */ }
@@ -46,13 +48,16 @@ export default function SupplyChecklist() {
   const have = ITEMS.filter(i => done[i.key]).length;
 
   return (
-    <aside className="lg:w-72 shrink-0 space-y-4" aria-label="Vial supplies">
+    <aside className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start" aria-label="Vial supplies">
       <div className="rounded-lg p-4 space-y-3" style={panelStyle}>
-        <div className="flex items-baseline justify-between">
-          <h3 className="text-sm font-semibold" style={{ color: 'var(--rs-accent)' }}>Vial supplies</h3>
-          <span className="text-[11px] font-mono opacity-60" style={{ color: 'var(--rs-accent)' }}>{have}/{ITEMS.length}</span>
-        </div>
-        <ul className="space-y-2">
+        <button type="button" onClick={() => setOpenSupplies(o => !o)} aria-expanded={openSupplies}
+          className="w-full flex items-center justify-between" style={{ color: 'var(--rs-accent)' }}>
+          <span className="flex items-center gap-1 text-sm font-semibold">
+            {openSupplies ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Vial supplies
+          </span>
+          <span className="text-[11px] font-mono opacity-60">{have}/{ITEMS.length}</span>
+        </button>
+        {openSupplies && <ul className="space-y-2">
           {ITEMS.map(i => (
             <li key={i.key}>
               <label className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: 'var(--rs-accent)' }}>
@@ -64,12 +69,15 @@ export default function SupplyChecklist() {
               </label>
             </li>
           ))}
-        </ul>
+        </ul>}
       </div>
 
       <div className="rounded-lg p-4 space-y-2" style={panelStyle}>
-        <h3 className="text-sm font-semibold" style={{ color: 'var(--rs-accent)' }}>Where to get them</h3>
-        <ul className="space-y-1.5">
+        <button type="button" onClick={() => setOpenSources(o => !o)} aria-expanded={openSources}
+          className="w-full flex items-center gap-1 text-sm font-semibold" style={{ color: 'var(--rs-accent)' }}>
+          {openSources ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Where to get them
+        </button>
+        {openSources && <ul className="space-y-1.5">
           {SOURCES.map(s => (
             <li key={s.name} className="text-sm" style={{ color: 'var(--rs-accent)' }}>
               {s.url ? (
@@ -80,7 +88,7 @@ export default function SupplyChecklist() {
               <span className="block text-[11px] opacity-60">{s.note}</span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </div>
     </aside>
   );
