@@ -110,6 +110,14 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS price_1mo NUMERIC(8,2)`,
   `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS price_3mo NUMERIC(8,2)`,
   `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS month_to_month BOOLEAN NOT NULL DEFAULT FALSE`,
+  // Yes/No/unknown: NULL means "not known", so drop the NOT NULL + FALSE default.
+  `ALTER TABLE glp1_providers ALTER COLUMN dose_increase_fee DROP NOT NULL`,
+  `ALTER TABLE glp1_providers ALTER COLUMN dose_increase_fee DROP DEFAULT`,
+  `ALTER TABLE glp1_providers ALTER COLUMN annual_fee DROP NOT NULL`,
+  `ALTER TABLE glp1_providers ALTER COLUMN annual_fee DROP DEFAULT`,
+  `ALTER TABLE glp1_providers ALTER COLUMN month_to_month DROP NOT NULL`,
+  `ALTER TABLE glp1_providers ALTER COLUMN month_to_month DROP DEFAULT`,
+  `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS notes VARCHAR(500)`,
   `CREATE TABLE IF NOT EXISTS glp1_fasting_sessions (
     id           SERIAL PRIMARY KEY,
     client_id    INTEGER NOT NULL REFERENCES client_users(id) ON DELETE CASCADE,
@@ -413,11 +421,25 @@ function validateProvider(b) {
   if (!optNum(b.annual_fee_cost, 0, 100000)) return 'annual_fee_cost must be between 0 and 100000';
   if (!optNum(b.price_1mo, 0, 100000)) return 'price_1mo must be between 0 and 100000';
   if (!optNum(b.price_3mo, 0, 100000)) return 'price_3mo must be between 0 and 100000';
-  if (typeof b.month_to_month !== 'boolean') return 'month_to_month must be true or false';
-  if (typeof b.dose_increase_fee !== 'boolean') return 'dose_increase_fee must be true or false';
-  if (typeof b.annual_fee !== 'boolean') return 'annual_fee must be true or false';
+  for (const k of ['month_to_month', 'dose_increase_fee', 'annual_fee']) {
+    if (b[k] !== null && b[k] !== undefined && typeof b[k] !== 'boolean') return `${k} must be true, false or null`;
+  }
+  if (!optText(b.notes, 500)) return 'notes must be 500 characters or fewer';
   return null;
 }
+
+// Starter data: cheapest 3-month starter plan per provider; cost_per_month = 3-month price / 3
+// (Collective: its $69/month shipment price). Source: r/tirzepatidecompound "Where to Buy" list.
+const PROVIDER_SEED = [
+  { name: 'JoinPomegranate', price_1mo: 149, price_3mo: 279, cost_per_month: 93, notes: 'Tier 2. 3-mo via Drug Crafters. 1-mo price is the Empower plan.' },
+  { name: 'JoinOlaHealth', price_3mo: 289, cost_per_month: 96.33, notes: 'Tier 2. 3-mo via Drug Crafters.' },
+  { name: 'JoinRift', price_3mo: 299, cost_per_month: 99.67, notes: 'Tier 1. 3-mo via Drug Crafters. Must sign up via a post on r/joinrift.' },
+  { name: 'TryTrillium', price_3mo: 299, cost_per_month: 99.67, notes: 'Tier 1. 3-mo via Drug Crafters. Higher-dose plans start at $349.' },
+  { name: 'PreventiveMD', price_3mo: 334, cost_per_month: 111.33, notes: 'Tier 2. 3-mo via Empower, Drug Crafters, Boudreaux\'s or Hillstone.' },
+  { name: 'JoinBigEasy', price_3mo: 389, cost_per_month: 129.67, notes: 'Tier 1. 3-mo via Center City. Higher-dose plans start at $439.' },
+  { name: 'Collective', price_3mo: 406, cost_per_month: 69, annual_fee: true, annual_fee_cost: 199, notes: 'Tier 2. $406 = $199/yr membership + 3 months at $69/mo (Wells).' },
+  { name: 'Fifty410', price_3mo: 399, cost_per_month: 133, notes: 'Tier 3. WARNING: not compliant with the 28-day rule. Hallandale. Higher dose $499-$549.' },
+];
 
 function validateInjection(b) {
   if (!VALID_MEDICATIONS.includes(b?.medication)) return `medication must be one of ${VALID_MEDICATIONS.join(', ')}`;
@@ -654,7 +676,30 @@ function makeRouter(db) {
   // only the crud helper's sort column. The GET above overrides the crud-generated GET.
   crud('/foods', 'glp1_foods', 'name', ['serving', 'volume_oz', 'protein_g', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'meal_category'], validateFood);
   // Providers list sorts client-side (by name); `name` is only the crud helper's sort column.
-  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost', 'price_1mo', 'price_3mo', 'month_to_month'], validateProvider);
+  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost', 'price_1mo', 'price_3mo', 'month_to_month', 'notes'], validateProvider);
+
+  // POST /providers/seed — one-time starter list (r/tirzepatidecompound, Nov 2026; all ship to PA).
+  // Only inserts when the client has no providers yet, so it can't duplicate rows.
+  router.post('/providers/seed', auth, async (req, res) => {
+    try {
+      const clientId = await getClientId(db, req);
+      const existing = await db.query('SELECT 1 FROM glp1_providers WHERE client_id = $1 LIMIT 1', [clientId]);
+      if (existing.rows.length) return res.status(409).json({ error: 'Providers already exist; seed skipped' });
+      for (const p of PROVIDER_SEED) {
+        await db.query(
+          `INSERT INTO glp1_providers
+             (client_id, name, cost_per_month, price_1mo, price_3mo, annual_fee, annual_fee_cost, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [clientId, p.name, p.cost_per_month, p.price_1mo ?? null, p.price_3mo, p.annual_fee ?? null, p.annual_fee_cost ?? null, p.notes]
+        );
+      }
+      const result = await db.query('SELECT * FROM glp1_providers WHERE client_id = $1 ORDER BY name', [clientId]);
+      res.status(201).json({ entries: result.rows });
+    } catch (err) {
+      console.error('GLP-1 /providers/seed error:', err.message);
+      res.status(500).json({ error: 'Failed to seed providers' });
+    }
+  });
   crud('/injections', 'glp1_injections', 'injected_at', ['medication', 'dose_mg', 'site', 'notes'], validateInjection);
 
   // GET /foods/frequent — saved drinks (volume_oz IS NOT NULL) sorted by how often
