@@ -118,6 +118,11 @@ export default function ProviderTable() {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft(d => ({ ...d, [k]: v }));
   const th = 'px-2 py-2 text-left text-[11px] font-mono uppercase tracking-wider whitespace-nowrap';
   const td = 'px-2 py-2 text-sm whitespace-nowrap';
+  // Frozen name column: needs a (near-)solid background so scrolled cells don't show through.
+  const stickyCell: React.CSSProperties = {
+    background: 'var(--rs-well-solid)',
+    boxShadow: '1px 0 0 rgba(var(--rs-edge-rgb),0.25)',
+  };
 
   if (loading) return <Loading />;
 
@@ -231,7 +236,7 @@ export default function ProviderTable() {
           <table className="w-full" style={{ color: 'var(--rs-accent)' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.2)' }}>
-                <th className={th} aria-sort={asc ? 'ascending' : 'descending'}>
+                <th className={`${th} sticky left-0 z-10`} style={stickyCell} aria-sort={asc ? 'ascending' : 'descending'}>
                   <button type="button" onClick={() => setAsc(a => !a)} className="inline-flex items-center gap-1 uppercase tracking-wider font-mono">
                     Name {asc ? <ArrowUp size={11} /> : <ArrowDown size={11} />}
                   </button>
@@ -252,7 +257,7 @@ export default function ProviderTable() {
             <tbody>
               {sorted.map(r => (
                 <tr key={r.id} style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.1)' }}>
-                  <td className={`${td} font-semibold`}>{r.name}</td>
+                  <td className={`${td} font-semibold sticky left-0 z-10`} style={stickyCell}>{r.name}</td>
                   <td className={td}>{money(r.monthly_fee)}</td>
                   <td className={td}>{triLabel(r.dose_increase_fee)}</td>
                   <td className={td}>{r.trustpilot === null ? '—' : Number(r.trustpilot).toFixed(1)}</td>
