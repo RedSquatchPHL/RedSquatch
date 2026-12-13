@@ -15,16 +15,21 @@ interface ProviderRow {
   cost_per_month: string | number | null;
   annual_fee: boolean;
   annual_fee_cost: string | number | null;
+  price_1mo: string | number | null;
+  price_3mo: string | number | null;
+  month_to_month: boolean;
 }
 
 interface Draft {
   name: string; monthly_fee: string; dose_increase_fee: boolean; trustpilot: string;
   cost_per_month: string; annual_fee: boolean; annual_fee_cost: string;
+  price_1mo: string; price_3mo: string; month_to_month: boolean;
 }
 
 const emptyDraft: Draft = {
   name: '', monthly_fee: '', dose_increase_fee: false, trustpilot: '',
   cost_per_month: '', annual_fee: false, annual_fee_cost: '',
+  price_1mo: '', price_3mo: '', month_to_month: false,
 };
 
 const show = (v: string | number | null) => (v === null || v === undefined ? '' : String(Number(v)));
@@ -49,6 +54,7 @@ export default function ProviderTable() {
       name: r.name, monthly_fee: show(r.monthly_fee), dose_increase_fee: r.dose_increase_fee,
       trustpilot: show(r.trustpilot), cost_per_month: show(r.cost_per_month),
       annual_fee: r.annual_fee, annual_fee_cost: show(r.annual_fee_cost),
+      price_1mo: show(r.price_1mo), price_3mo: show(r.price_3mo), month_to_month: r.month_to_month,
     });
     setFormError(null);
     setEditingId(r.id);
@@ -65,6 +71,9 @@ export default function ProviderTable() {
       cost_per_month: num(draft.cost_per_month),
       annual_fee: draft.annual_fee,
       annual_fee_cost: draft.annual_fee ? num(draft.annual_fee_cost) : null,
+      price_1mo: num(draft.price_1mo),
+      price_3mo: num(draft.price_3mo),
+      month_to_month: draft.month_to_month,
     };
     setBusy(true); setFormError(null);
     try {
@@ -108,6 +117,18 @@ export default function ProviderTable() {
               <input type="number" inputMode="decimal" min="0" step="0.01" className="w-full rounded border px-2 py-1.5 text-sm" style={inputStyle}
                 value={draft.cost_per_month} onChange={e => set('cost_per_month', e.target.value)} />
             </Field>
+            <Field label="1-month price ($)">
+              <input type="number" inputMode="decimal" min="0" step="0.01" className="w-full rounded border px-2 py-1.5 text-sm" style={inputStyle}
+                value={draft.price_1mo} onChange={e => set('price_1mo', e.target.value)} />
+            </Field>
+            <Field label="3-month price ($)">
+              <input type="number" inputMode="decimal" min="0" step="0.01" className="w-full rounded border px-2 py-1.5 text-sm" style={inputStyle}
+                value={draft.price_3mo} onChange={e => set('price_3mo', e.target.value)} />
+            </Field>
+            <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--rs-accent)' }}>
+              <input type="checkbox" checked={draft.month_to_month} onChange={e => set('month_to_month', e.target.checked)} />
+              Offers month-to-month
+            </label>
             <Field label="Trustpilot (0–5)">
               <input type="number" inputMode="decimal" min="0" max="5" step="0.1" className="w-full rounded border px-2 py-1.5 text-sm" style={inputStyle}
                 value={draft.trustpilot} onChange={e => set('trustpilot', e.target.value)} />
@@ -162,6 +183,9 @@ export default function ProviderTable() {
                 <th className={th}>Dose increase fee</th>
                 <th className={th}>Trustpilot</th>
                 <th className={th}>Cost / month</th>
+                <th className={th}>1-mo price</th>
+                <th className={th}>3-mo price</th>
+                <th className={th}>Month-to-month</th>
                 <th className={th}>Annual fee</th>
                 <th className={th}>Annual cost</th>
                 <th className={th}><span className="sr-only">Actions</span></th>
@@ -175,6 +199,9 @@ export default function ProviderTable() {
                   <td className={td}>{r.dose_increase_fee ? 'Yes' : 'No'}</td>
                   <td className={td}>{r.trustpilot === null ? '—' : Number(r.trustpilot).toFixed(1)}</td>
                   <td className={td}>{money(r.cost_per_month)}</td>
+                  <td className={td}>{money(r.price_1mo)}</td>
+                  <td className={td}>{money(r.price_3mo)}</td>
+                  <td className={td}>{r.month_to_month ? 'Yes' : 'No'}</td>
                   <td className={td}>{r.annual_fee ? 'Yes' : 'No'}</td>
                   <td className={td}>{r.annual_fee ? money(r.annual_fee_cost) : '—'}</td>
                   <td className={`${td} text-right`}>

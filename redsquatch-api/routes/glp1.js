@@ -107,6 +107,9 @@ const SCHEMA_STATEMENTS = [
     annual_fee_cost     NUMERIC(8,2),
     created_at          TIMESTAMP DEFAULT NOW()
   )`,
+  `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS price_1mo NUMERIC(8,2)`,
+  `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS price_3mo NUMERIC(8,2)`,
+  `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS month_to_month BOOLEAN NOT NULL DEFAULT FALSE`,
   `CREATE TABLE IF NOT EXISTS glp1_fasting_sessions (
     id           SERIAL PRIMARY KEY,
     client_id    INTEGER NOT NULL REFERENCES client_users(id) ON DELETE CASCADE,
@@ -408,6 +411,9 @@ function validateProvider(b) {
   if (!optNum(b.cost_per_month, 0, 100000)) return 'cost_per_month must be between 0 and 100000';
   if (!optNum(b.trustpilot, 0, 5)) return 'trustpilot must be between 0 and 5';
   if (!optNum(b.annual_fee_cost, 0, 100000)) return 'annual_fee_cost must be between 0 and 100000';
+  if (!optNum(b.price_1mo, 0, 100000)) return 'price_1mo must be between 0 and 100000';
+  if (!optNum(b.price_3mo, 0, 100000)) return 'price_3mo must be between 0 and 100000';
+  if (typeof b.month_to_month !== 'boolean') return 'month_to_month must be true or false';
   if (typeof b.dose_increase_fee !== 'boolean') return 'dose_increase_fee must be true or false';
   if (typeof b.annual_fee !== 'boolean') return 'annual_fee must be true or false';
   return null;
@@ -648,7 +654,7 @@ function makeRouter(db) {
   // only the crud helper's sort column. The GET above overrides the crud-generated GET.
   crud('/foods', 'glp1_foods', 'name', ['serving', 'volume_oz', 'protein_g', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'meal_category'], validateFood);
   // Providers list sorts client-side (by name); `name` is only the crud helper's sort column.
-  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost'], validateProvider);
+  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost', 'price_1mo', 'price_3mo', 'month_to_month'], validateProvider);
   crud('/injections', 'glp1_injections', 'injected_at', ['medication', 'dose_mg', 'site', 'notes'], validateInjection);
 
   // GET /foods/frequent — saved drinks (volume_oz IS NOT NULL) sorted by how often
