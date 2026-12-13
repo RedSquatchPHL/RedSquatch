@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "GLP-1 Provider Clipper (private)",
+  "version": "1.0.0",
+  "description": "Capture GLP-1 provider pricing into a side panel, keep a local list, and send entries to n8n.",
+  "minimum_chrome_version": "114",
+  "permissions": ["storage", "sidePanel", "tabs", "activeTab", "scripting"],
+  "host_permissions": ["https://n8n.redsquatch.com/*"],
+  "action": { "default_title": "Clip a GLP-1 provider" },
+  "side_panel": { "default_path": "panel.html" },
+  "background": { "service_worker": "background.js" }
+}

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GLP-1 Provider Clipper</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <h1>GLP-1 Clipper</h1>
+    <button id="settingsBtn" class="ghost" type="button" title="n8n settings">⚙</button>
+  </header>
+
+  <section id="settings" hidden>
+    <label>n8n webhook URL
+      <input id="setUrl" type="url" placeholder="https://n8n.example.com/webhook/...">
+    </label>
+    <label>Token (x-rs-token)
+      <input id="setToken" type="password" autocomplete="off">
+    </label>
+    <div class="row">
+      <button id="saveSettings" type="button">Save settings</button>
+      <span id="settingsMsg" class="msg"></span>
+    </div>
+  </section>
+
+  <form id="form" autocomplete="off">
+    <label>Provider name *
+      <input name="name" required maxlength="120">
+    </label>
+    <label>URL
+      <input name="url" type="url">
+    </label>
+    <div class="grid">
+      <label>1-month price ($)
+        <input name="price_1mo" type="number" min="0" step="0.01" inputmode="decimal">
+      </label>
+      <label>3-month price ($)
+        <input name="price_3mo" type="number" min="0" step="0.01" inputmode="decimal">
+      </label>
+      <label>Cost / month ($)
+        <input name="cost_per_month" type="number" min="0" step="0.01" inputmode="decimal">
+      </label>
+      <label>Monthly fee ($)
+        <input name="monthly_fee" type="number" min="0" step="0.01" inputmode="decimal">
+      </label>
+      <label>Month-to-month
+        <select name="month_to_month"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
+      </label>
+      <label>Dose-increase fee
+        <select name="dose_increase_fee"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
+      </label>
+      <label>Annual / membership fee
+        <select name="annual_fee"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
+      </label>
+      <label>Annual fee cost ($)
+        <input name="annual_fee_cost" type="number" min="0" step="0.01" inputmode="decimal">
+      </label>
+      <label>Trustpilot (0–5)
+        <input name="trustpilot" type="number" min="0" max="5" step="0.1" inputmode="decimal">
+      </label>
+    </div>
+    <label>Notes
+      <textarea name="notes" rows="3" maxlength="500"></textarea>
+    </label>
+    <div class="row">
+      <button id="addSelection" class="ghost" type="button">+ Selected text → notes</button>
+    </div>
+    <div class="row">
+      <button id="sendBtn" type="submit">Send to n8n</button>
+      <button id="saveBtn" class="ghost" type="button">Save locally only</button>
+    </div>
+    <div id="formMsg" class="msg" role="status"></div>
+  </form>
+
+  <section>
+    <div class="row between">
+      <h2>Saved <span id="count"></span></h2>
+      <div class="row">
+        <button id="exportJson" class="ghost" type="button">JSON</button>
+        <button id="exportCsv" class="ghost" type="button">CSV</button>
+      </div>
+    </div>
+    <div class="row">
+      <button id="resendBtn" class="ghost" type="button">Resend unsent</button>
+      <button id="clearSent" class="ghost" type="button">Remove sent</button>
+    </div>
+    <ul id="list"></ul>
+  </section>
+
+  <script src="panel.js"></script>
+</body>
+</html>
