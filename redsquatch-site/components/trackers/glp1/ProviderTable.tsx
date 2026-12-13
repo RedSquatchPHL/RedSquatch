@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { ArrowUp, ArrowDown, Pencil, Trash2, Check, X, Plus } from 'lucide-react';
+import { ArrowUp, ArrowDown, Pencil, Trash2, Check, X, Plus, Upload } from 'lucide-react';
 import {
   useEntries, glp1Fetch, num, inputStyle, panelStyle, primaryBtn, ghostBtn,
   Field, ModuleHeader, Loading,
 } from './shared';
 import SupplyChecklist from './SupplyChecklist';
+import ProviderImport from './ProviderImport';
 
-interface ProviderRow {
+export interface ProviderRow {
   id: number; name: string;
   monthly_fee: string | number | null;
   dose_increase_fee: boolean | null;
@@ -49,6 +50,7 @@ export default function ProviderTable() {
   const [editingId, setEditingId] = useState<number | 'new' | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const sorted = useMemo(() => {
@@ -200,10 +202,18 @@ export default function ProviderTable() {
         </div>
       )}
 
-      {editingId === null && (
-        <button type="button" onClick={startNew} className="inline-flex items-center gap-1 rounded px-3 py-1.5 text-sm font-semibold" style={primaryBtn}>
-          <Plus size={14} /> Add provider
-        </button>
+      {editingId === null && !importing && (
+        <div className="flex gap-2">
+          <button type="button" onClick={startNew} className="inline-flex items-center gap-1 rounded px-3 py-1.5 text-sm font-semibold" style={primaryBtn}>
+            <Plus size={14} /> Add provider
+          </button>
+          <button type="button" onClick={() => setImporting(true)} className="inline-flex items-center gap-1 rounded border px-3 py-1.5 text-sm" style={ghostBtn}>
+            <Upload size={14} /> Import
+          </button>
+        </div>
+      )}
+      {importing && editingId === null && (
+        <ProviderImport existing={entries} onDone={reload} onClose={() => setImporting(false)} />
       )}
       {editingId === null && formError && <p className="text-xs" style={{ color: 'var(--rs-warn)' }}>{formError}</p>}
 
