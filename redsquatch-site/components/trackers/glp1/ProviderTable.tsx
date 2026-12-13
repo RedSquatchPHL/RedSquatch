@@ -6,6 +6,7 @@ import {
   useEntries, glp1Fetch, num, inputStyle, panelStyle, primaryBtn, ghostBtn,
   Field, ModuleHeader, Loading,
 } from './shared';
+import SupplyChecklist from './SupplyChecklist';
 
 interface ProviderRow {
   id: number; name: string;
@@ -119,7 +120,8 @@ export default function ProviderTable() {
   if (loading) return <Loading />;
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col lg:flex-row gap-4 items-start">
+    <div className="flex-1 min-w-0 w-full space-y-4">
       <ModuleHeader title="GLP-1 Providers" blurb="Compare fees, pricing, and reviews across providers." error={error} />
 
       {editingId !== null && (
@@ -261,6 +263,8 @@ export default function ProviderTable() {
           </table>
         </div>
       )}
+    </div>
+    <SupplyChecklist />
     </div>
   );
 }
