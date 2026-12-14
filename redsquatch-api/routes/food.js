@@ -42,6 +42,15 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS carbs_g NUMERIC(7,1)`,
   `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS calories NUMERIC(8,1)`,
   `ALTER TABLE meal_plan ADD COLUMN IF NOT EXISTS fiber_g NUMERIC(7,1)`,
+  // Blank meal tags inherit from the food log (GLP-1 tables are migrated before this file's).
+  `UPDATE meal_plan f SET meal_category = t.meal_category
+     FROM (SELECT DISTINCT ON (client_id, key) client_id, key, meal_category
+             FROM (SELECT client_id, id, logged_at, meal_category,
+                          lower(regexp_replace(food_name, ' ×[0-9.]+$', '')) AS key
+                     FROM glp1_protein_entries
+                    WHERE meal_category IS NOT NULL AND food_name IS NOT NULL) e
+            ORDER BY client_id, key, logged_at DESC, id DESC) t
+    WHERE f.client_id = t.client_id AND lower(f.title) = t.key AND f.meal_category IS NULL`,
 ];
 
 async function runMigrations(db) {

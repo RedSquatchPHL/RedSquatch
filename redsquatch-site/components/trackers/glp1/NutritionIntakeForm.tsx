@@ -140,10 +140,16 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     () => (mealCategory ? sortedFoods.filter(f => f.meal_category === mealCategory) : sortedFoods),
     [sortedFoods, mealCategory],
   );
+  // Untagged foods stay reachable under a filter (listed last): logging one tags it.
+  const untaggedFoods = useMemo(
+    () => (mealCategory ? sortedFoods.filter(f => !f.meal_category) : []),
+    [sortedFoods, mealCategory],
+  );
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? categoryFoods.filter(f => f.name.toLowerCase().includes(q)) : categoryFoods;
-  }, [categoryFoods, search]);
+    const all = [...categoryFoods, ...untaggedFoods];
+    return q ? all.filter(f => f.name.toLowerCase().includes(q)) : all;
+  }, [categoryFoods, untaggedFoods, search]);
   const categoryLabel = MEAL_CATEGORIES.find(c => c.key === mealCategory)?.label ?? null;
 
   const picked = sortedFoods.find(f => fKey(f) === pickedKey) ?? null;
@@ -380,7 +386,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
             <div className="text-xs mb-2" style={muted}>Is this a new food?</div>
             <div className="flex gap-2">
               <Choice active={isNew === true} onClick={() => setIsNew(true)}>Yes</Choice>
-              <Choice active={isNew === false} onClick={() => setIsNew(false)}>No</Choice>
+              <Choice active={isNew === false} onClick={() => { setIsNew(false); foods.reload(); }}>No</Choice>
             </div>
 
             {isNew === true && (
@@ -443,13 +449,13 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                       className="w-full sm:max-w-sm border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded mb-2" style={inputStyle} />
                     {categoryLabel && (
                       <p className="text-xs mb-2" style={muted}>
-                        Showing {categoryLabel} foods only ({categoryFoods.length}). Tap {categoryLabel} again to see all {sortedFoods.length}.
+                        Showing {categoryLabel} foods ({categoryFoods.length}){untaggedFoods.length > 0 ? `, then ${untaggedFoods.length} untagged` : ''}. Tap {categoryLabel} again to see all {sortedFoods.length}.
                       </p>
                     )}
                     <ul className="max-h-56 sm:max-h-48 overflow-y-auto rounded-md" style={{ border: '1px solid rgba(var(--rs-edge-rgb),0.3)' }}>
                       {matches.length === 0 && (
                         <li className="px-3 py-2 text-xs" style={muted}>
-                          {categoryLabel && categoryFoods.length === 0 ? `No saved ${categoryLabel} foods yet.` : 'No match.'}
+                          {categoryLabel && categoryFoods.length === 0 && untaggedFoods.length === 0 ? `No saved ${categoryLabel} foods yet.` : 'No match.'}
                         </li>
                       )}
                       {matches.map(f => (
@@ -463,6 +469,11 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                               <span className="text-[9px] font-semibold px-1 py-0.5 rounded uppercase tracking-wider"
                                 style={{ background: 'rgba(var(--rs-accent-rgb),0.12)', color: 'rgba(var(--rs-accent-rgb),0.7)' }}>
                                 planner
+                              </span>
+                            )}
+                            {categoryLabel && !f.meal_category && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-dashed" style={listSub}>
+                                untagged
                               </span>
                             )}
                             {f.serving && <span className="text-xs" style={listSub}>({f.serving})</span>}
