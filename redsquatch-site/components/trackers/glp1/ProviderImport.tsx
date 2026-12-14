@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { Upload, X, Check } from 'lucide-react';
 import { glp1Fetch, panelStyle, inputStyle, primaryBtn, ghostBtn } from './shared';
-import { parseProviderText, notesWithUrl, sameName, type ImportedProvider } from './providerImport';
+import { parseProviderText, sameName, type ImportedProvider } from './providerImport';
 import type { ProviderRow } from './ProviderTable';
 
 interface Row { key: number; data: ImportedProvider; existing: ProviderRow | null; include: boolean }
@@ -26,7 +26,8 @@ function buildBody(d: ImportedProvider, ex: ProviderRow | null) {
     price_1mo: pick(d.price_1mo, n(ex?.price_1mo)),
     price_3mo: pick(d.price_3mo, n(ex?.price_3mo)),
     month_to_month: pick(d.month_to_month, ex?.month_to_month ?? null),
-    notes: pick(notesWithUrl(d), ex?.notes ?? null),
+    notes: pick(d.notes, ex?.notes ?? null),
+    url: pick(d.url, ex?.url ?? null),
   };
 }
 
@@ -86,7 +87,7 @@ export default function ProviderImport({ existing, onDone, onClose }: {
       </div>
       <p className="text-[11px] opacity-60" style={{ color: 'var(--rs-accent)' }}>
         Paste the clipper&apos;s JSON export (or the contents of the JSON files from Drive), or choose the files.
-        URLs are kept in the notes.
+        URLs go in the URL column.
       </p>
       <textarea rows={5} className="w-full rounded border px-2 py-1.5 text-xs font-mono" style={inputStyle} value={text}
         placeholder='[{"name":"JoinRift","price_3mo":299, ...}]' onChange={e => parse(e.target.value)} />

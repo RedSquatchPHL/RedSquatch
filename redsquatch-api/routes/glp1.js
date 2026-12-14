@@ -118,6 +118,8 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE glp1_providers ALTER COLUMN month_to_month DROP NOT NULL`,
   `ALTER TABLE glp1_providers ALTER COLUMN month_to_month DROP DEFAULT`,
   `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS notes VARCHAR(500)`,
+  // Provider website (http/https). NULL when not known.
+  `ALTER TABLE glp1_providers ADD COLUMN IF NOT EXISTS url VARCHAR(500)`,
   `CREATE TABLE IF NOT EXISTS glp1_fasting_sessions (
     id           SERIAL PRIMARY KEY,
     client_id    INTEGER NOT NULL REFERENCES client_users(id) ON DELETE CASCADE,
@@ -379,6 +381,11 @@ function validateWeight(b) {
 }
 
 const optText = (v, max) => v === null || v === undefined || (typeof v === 'string' && v.length <= max);
+const optUrl = (v, max) => {
+  if (v === null || v === undefined) return true;
+  if (typeof v !== 'string' || v.length > max) return false;
+  try { return ['http:', 'https:'].includes(new URL(v).protocol); } catch { return false; }
+};
 
 function validateHydration(b) {
   if (!isNum(b?.ounces, 0.1, 500)) return 'ounces must be between 0.1 and 500';
@@ -425,6 +432,7 @@ function validateProvider(b) {
     if (b[k] !== null && b[k] !== undefined && typeof b[k] !== 'boolean') return `${k} must be true, false or null`;
   }
   if (!optText(b.notes, 500)) return 'notes must be 500 characters or fewer';
+  if (!optUrl(b.url, 500)) return 'url must be an http(s) URL of 500 characters or fewer';
   return null;
 }
 
@@ -676,7 +684,7 @@ function makeRouter(db) {
   // only the crud helper's sort column. The GET above overrides the crud-generated GET.
   crud('/foods', 'glp1_foods', 'name', ['serving', 'volume_oz', 'protein_g', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'meal_category'], validateFood);
   // Providers list sorts client-side (by name); `name` is only the crud helper's sort column.
-  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost', 'price_1mo', 'price_3mo', 'month_to_month', 'notes'], validateProvider);
+  crud('/providers', 'glp1_providers', 'name', ['monthly_fee', 'dose_increase_fee', 'trustpilot', 'cost_per_month', 'annual_fee', 'annual_fee_cost', 'price_1mo', 'price_3mo', 'month_to_month', 'notes', 'url'], validateProvider);
 
   // POST /providers/seed — one-time starter list (r/tirzepatidecompound, Nov 2026; all ship to PA).
   // Only inserts when the client has no providers yet, so it can't duplicate rows.

@@ -21,6 +21,7 @@ export interface ProviderRow {
   price_3mo: string | number | null;
   month_to_month: boolean | null;
   notes: string | null;
+  url: string | null;
 }
 
 // Yes / No / unknown, edited through a select.
@@ -32,17 +33,35 @@ const triLabel = (v: boolean | null) => (v === null || v === undefined ? '—' :
 interface Draft {
   name: string; monthly_fee: string; dose_increase_fee: Tri; trustpilot: string;
   cost_per_month: string; annual_fee: Tri; annual_fee_cost: string;
-  price_1mo: string; price_3mo: string; month_to_month: Tri; notes: string;
+  price_1mo: string; price_3mo: string; month_to_month: Tri; notes: string; url: string;
 }
 
 const emptyDraft: Draft = {
   name: '', monthly_fee: '', dose_increase_fee: '', trustpilot: '',
   cost_per_month: '', annual_fee: '', annual_fee_cost: '',
-  price_1mo: '', price_3mo: '', month_to_month: '', notes: '',
+  price_1mo: '', price_3mo: '', month_to_month: '', notes: '', url: '',
 };
 
 const show = (v: string | number | null) => (v === null || v === undefined ? '' : String(Number(v)));
 const money = (v: string | number | null) => (v === null || v === undefined ? '—' : `$${Number(v).toFixed(2)}`);
+
+/** Only http(s) links are rendered as links; anything else is shown as plain text. */
+function safeUrl(v: string | null): URL | null {
+  if (!v) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u : null;
+  } catch {
+    return null;
+  }
+}
+const domain = (u: URL) => u.hostname.replace(/^www\./, '');
+/** Accepts "example.com" in the form by adding https://. */
+const normalizeUrl = (v: string): string | null => {
+  const t = v.trim();
+  if (!t) return null;
+  return /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+};
 
 export default function ProviderTable() {
   const { entries, loading, error, add, update, remove, reload } = useEntries<ProviderRow>('/providers');
@@ -65,7 +84,7 @@ export default function ProviderTable() {
       trustpilot: show(r.trustpilot), cost_per_month: show(r.cost_per_month),
       annual_fee: toTri(r.annual_fee), annual_fee_cost: show(r.annual_fee_cost),
       price_1mo: show(r.price_1mo), price_3mo: show(r.price_3mo), month_to_month: toTri(r.month_to_month),
-      notes: r.notes ?? '',
+      notes: r.notes ?? '', url: r.url ?? '',
     });
     setFormError(null);
     setEditingId(r.id);
@@ -85,6 +104,8 @@ export default function ProviderTable() {
 
   async function save() {
     if (!draft.name.trim()) { setFormError('Name is required.'); return; }
+    const url = normalizeUrl(draft.url);
+    if (url && !safeUrl(url)) { setFormError('URL must be a web address (http or https).'); return; }
     const body = {
       name: draft.name.trim(),
       monthly_fee: num(draft.monthly_fee),
@@ -97,6 +118,7 @@ export default function ProviderTable() {
       price_3mo: num(draft.price_3mo),
       month_to_month: fromTri(draft.month_to_month),
       notes: draft.notes.trim() || null,
+      url,
     };
     setBusy(true); setFormError(null);
     try {
@@ -189,6 +211,12 @@ export default function ProviderTable() {
               </Field>
             )}
             <div className="sm:col-span-2">
+              <Field label="URL">
+                <input type="url" inputMode="url" maxLength={500} placeholder="https://" className="w-full rounded border px-2 py-1.5 text-sm" style={inputStyle}
+                  value={draft.url} onChange={e => set('url', e.target.value)} />
+              </Field>
+            </div>
+            <div className="sm:col-span-2">
               <Field label="Notes">
                 <textarea rows={2} maxLength={500} className="w-full rounded border px-2 py-1.5 text-sm" style={inputStyle}
                   value={draft.notes} onChange={e => set('notes', e.target.value)} />
@@ -250,6 +278,7 @@ export default function ProviderTable() {
                 <th className={th}>Month-to-month</th>
                 <th className={th}>Annual fee</th>
                 <th className={th}>Annual cost</th>
+                <th className={th}>URL</th>
                 <th className={th}>Notes</th>
                 <th className={th}><span className="sr-only">Actions</span></th>
               </tr>
@@ -267,6 +296,7 @@ export default function ProviderTable() {
                   <td className={td}>{triLabel(r.month_to_month)}</td>
                   <td className={td}>{triLabel(r.annual_fee)}</td>
                   <td className={td}>{r.annual_fee ? money(r.annual_fee_cost) : '—'}</td>
+                  <td className={td}><UrlCell value={r.url} /></td>
                   <td className={`${td} max-w-[16rem] truncate`} title={r.notes ?? undefined}>{r.notes || '—'}</td>
                   <td className={`${td} text-right`}>
                     <button type="button" aria-label={`Edit ${r.name}`} onClick={() => startEdit(r)} className="p-1 opacity-70 hover:opacity-100"><Pencil size={14} /></button>
@@ -281,5 +311,15 @@ export default function ProviderTable() {
     </div>
     <SupplyChecklist />
     </div>
+  );
+}
+
+function UrlCell({ value }: { value: string | null }) {
+  const u = safeUrl(value);
+  if (!u) return <>{value || '—'}</>;
+  return (
+    <a href={u.href} target="_blank" rel="noopener noreferrer" title={u.href} className="underline underline-offset-2 hover:opacity-80">
+      {domain(u)}
+    </a>
   );
 }

@@ -18,7 +18,7 @@ export interface ImportedProvider {
 
 export interface ParseResult { entries: ImportedProvider[]; skipped: number; error: string | null }
 
-const NOTES_MAX = 500;
+const TEXT_MAX = 500;
 
 const toNum = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
@@ -30,6 +30,11 @@ const toText = (v: unknown): string | null => {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   return t ? t : null;
+};
+/** Only http(s) links that fit the API's 500-character url column; anything else is dropped. */
+const toUrl = (v: unknown): string | null => {
+  const t = toText(v);
+  return t && t.length <= TEXT_MAX && /^https?:\/\//i.test(t) ? t : null;
 };
 
 export function normalizeEntry(raw: unknown): ImportedProvider | null {
@@ -43,7 +48,7 @@ export function normalizeEntry(raw: unknown): ImportedProvider | null {
   const annual_fee = toBool(r.annual_fee);
   return {
     name: name.slice(0, 120),
-    url: toText(r.url),
+    url: toUrl(r.url),
     monthly_fee: toNum(r.monthly_fee),
     dose_increase_fee: toBool(r.dose_increase_fee),
     trustpilot: toNum(r.trustpilot),
@@ -53,7 +58,7 @@ export function normalizeEntry(raw: unknown): ImportedProvider | null {
     price_1mo: toNum(r.price_1mo),
     price_3mo,
     month_to_month: toBool(r.month_to_month),
-    notes: toText(r.notes),
+    notes: toText(r.notes)?.slice(0, TEXT_MAX) ?? null,
   };
 }
 
@@ -79,12 +84,6 @@ export function parseProviderText(text: string): ParseResult {
     if (e) entries.push(e); else skipped++;
   }
   return { entries, skipped, error: null };
-}
-
-/** The provider table has no URL column, so the link is kept at the end of the notes. */
-export function notesWithUrl(e: ImportedProvider): string | null {
-  const parts = [e.notes, e.url && !(e.notes ?? '').includes(e.url) ? e.url : null].filter(Boolean) as string[];
-  return parts.length ? parts.join(' · ').slice(0, NOTES_MAX) : null;
 }
 
 export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
