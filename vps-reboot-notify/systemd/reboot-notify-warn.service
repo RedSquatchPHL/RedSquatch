@@ -1,0 +1,8 @@
+[Unit]
+Description=Send a warning before a scheduled reboot
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reboot-notify warn
