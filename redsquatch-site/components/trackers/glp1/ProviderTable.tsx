@@ -291,7 +291,9 @@ export default function ProviderTable() {
                   <td className={td}>{triLabel(r.dose_increase_fee)}</td>
                   <td className={td}>{r.trustpilot === null ? '—' : Number(r.trustpilot).toFixed(1)}</td>
                   <td className={td}>{money(r.cost_per_month)}</td>
-                  <td className={td}>{money(r.price_1mo)}</td>
+                  <td className={td}>{r.price_1mo === null || r.price_1mo === undefined
+                    ? <X size={14} aria-label="No 1-month price" role="img" style={{ color: 'var(--rs-bad, #dc2626)' }} />
+                    : money(r.price_1mo)}</td>
                   <td className={td}>{money(r.price_3mo)}</td>
                   <td className={td}>{triLabel(r.month_to_month)}</td>
                   <td className={td}>{triLabel(r.annual_fee)}</td>
