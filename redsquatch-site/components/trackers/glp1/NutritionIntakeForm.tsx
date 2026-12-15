@@ -204,9 +204,10 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     try {
       await foods.remove(f.id);
       if (pickedKey === fKey(f)) setPickedKey(null);
+      if (pickedDrinkId === f.id) setPickedDrinkId(null);
       setDeletingKey(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not delete the food.');
+      setErr(e instanceof Error ? e.message : 'Could not delete the item.');
     }
   }
 
@@ -344,17 +345,34 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
             {drinkMatches.length > 0 && (
               <div className="flex flex-wrap gap-2 my-3" aria-label="Saved drinks">
                 {drinkMatches.map(d => (
-                  <button key={d.id} type="button" aria-pressed={pickedDrinkId === d.id}
-                    onClick={() => {
-                      // A saved drink fills in its name, ounces and macros and turns macros on.
-                      setPickedDrinkId(d.id); setDrink(d.name); setOunces(String(num(d.volume_oz) ?? ''));
-                      setHasMacros(true);
-                      setDm({ protein: String(num(d.protein_g) ?? 0), fat: String(num(d.fat_g) ?? 0), carbs: String(num(d.carbs_g) ?? 0), calories: String(num(d.calories) ?? 0), fiber: String(num(d.fiber_g) ?? 0) });
-                    }}
-                    className={`px-3 py-2 min-h-[36px] rounded-full text-xs font-semibold ${pickedDrinkId === d.id ? '' : 'border'}`}
-                    style={pickedDrinkId === d.id ? primaryBtn : ghostBtn}>
-                    {d.name} · {num(d.volume_oz)} oz
-                  </button>
+                  deletingKey === fKey(d) ? (
+                    <div key={fKey(d)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs border" style={ghostBtn}>
+                      <span className="whitespace-nowrap" style={muted}>{d.name}?</span>
+                      <button type="button" onClick={() => deleteFood(d)}
+                        className="font-semibold px-1.5 py-0.5 rounded"
+                        style={{ background: 'var(--rs-bad)', color: '#fff' }}>Del</button>
+                      <button type="button" onClick={() => setDeletingKey(null)}
+                        className="font-semibold opacity-60">Keep</button>
+                    </div>
+                  ) : (
+                    <div key={fKey(d)} className={`flex items-center rounded-full text-xs font-semibold overflow-hidden ${pickedDrinkId === d.id ? '' : 'border'}`}
+                      style={pickedDrinkId === d.id ? primaryBtn : ghostBtn}>
+                      <button type="button" aria-pressed={pickedDrinkId === d.id}
+                        onClick={() => {
+                          setPickedDrinkId(d.id); setDrink(d.name); setOunces(String(num(d.volume_oz) ?? ''));
+                          setHasMacros(true);
+                          setDm({ protein: String(num(d.protein_g) ?? 0), fat: String(num(d.fat_g) ?? 0), carbs: String(num(d.carbs_g) ?? 0), calories: String(num(d.calories) ?? 0), fiber: String(num(d.fiber_g) ?? 0) });
+                        }}
+                        className="pl-3 pr-2 py-2 min-h-[36px]">
+                        {d.name} · {num(d.volume_oz)} oz
+                      </button>
+                      <button type="button" aria-label={`Delete ${d.name}`}
+                        onClick={() => { setDeletingKey(fKey(d)); setPickedDrinkId(null); }}
+                        className="pr-2.5 py-2 min-h-[36px] opacity-40 hover:opacity-100 transition-opacity">
+                        <X size={11} />
+                      </button>
+                    </div>
+                  )
                 ))}
               </div>
             )}
