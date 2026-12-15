@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple } from 'lucide-react';
+import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple, Trash2 } from 'lucide-react';
 import {
   useEntries, glp1Fetch, num, dayKey,
   inputStyle, panelStyle, primaryBtn, ghostBtn,
@@ -96,6 +96,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   const [usdaBusy, setUsdaBusy] = useState(false);
   const [usdaErr, setUsdaErr] = useState<string | null>(null);
   const usdaDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
   async function lookupUsda(term: string) {
     if (!term.trim()) { setUsdaResults([]); setUsdaErr(null); return; }
@@ -196,7 +197,17 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     setHasMacros(false); setDm({ protein: '', fat: '', carbs: '', calories: '', fiber: '' }); setDServ('1'); setSaveDrink(true); setPickedDrinkId(null);
     setMealCategory(null); setIsNew(null); setNf({ name: '', serving: '', protein: '', fat: '', carbs: '', calories: '', fiber: '' });
     setSearch(''); setPickedKey(null); setServings('1');
-    setUsdaResults([]); setUsdaErr(null);
+    setUsdaResults([]); setUsdaErr(null); setDeletingKey(null);
+  }
+
+  async function deleteFood(f: FoodRow) {
+    try {
+      await foods.remove(f.id);
+      if (pickedKey === fKey(f)) setPickedKey(null);
+      setDeletingKey(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not delete the food.');
+    }
   }
 
   const canSubmit = !busy && (more ? current !== null : current !== null || staged.length > 0);
@@ -460,27 +471,44 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                       )}
                       {matches.map(f => (
                         <li key={fKey(f)}>
-                          <button type="button" onClick={() => { setPickedKey(fKey(f)); if (f.meal_category) setMealCategory(f.meal_category as MealCategory); }} aria-pressed={pickedKey === fKey(f)}
-                            className="w-full flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2.5 sm:py-1.5 text-left text-sm"
-                            style={{ background: pickedKey === fKey(f) ? 'rgba(var(--rs-accent-rgb),0.15)' : 'transparent', borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)' }}>
-                            {pickedKey === fKey(f) && <Check size={12} />}
-                            <span className="font-semibold" style={{ color: 'var(--rs-accent)' }}>{f.name}</span>
-                            {f.source === 'meal_plan' && (
-                              <span className="text-[9px] font-semibold px-1 py-0.5 rounded uppercase tracking-wider"
-                                style={{ background: 'rgba(var(--rs-accent-rgb),0.12)', color: 'rgba(var(--rs-accent-rgb),0.7)' }}>
-                                planner
-                              </span>
-                            )}
-                            {categoryLabel && !f.meal_category && (
-                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-dashed" style={listSub}>
-                                untagged
-                              </span>
-                            )}
-                            {f.serving && <span className="text-xs" style={listSub}>({f.serving})</span>}
-                            <span className="w-full sm:w-auto sm:ml-auto text-xs" style={listSub}>
-                              {macroLine({ protein: num(f.protein_g) ?? 0, fat: num(f.fat_g) ?? 0, carbs: num(f.carbs_g) ?? 0, calories: num(f.calories) ?? 0, fiber: num(f.fiber_g) ?? 0 })}
-                            </span>
-                          </button>
+                          {deletingKey === fKey(f) ? (
+                            <div className="flex items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)' }}>
+                              <span className="flex-1 text-xs truncate" style={muted}>Delete {f.name}?</span>
+                              <button type="button" onClick={() => deleteFood(f)} className="px-2.5 py-1 rounded text-xs font-semibold shrink-0" style={{ background: 'var(--rs-bad)', color: '#fff' }}>Delete</button>
+                              <button type="button" onClick={() => setDeletingKey(null)} className="px-2.5 py-1 rounded text-xs font-semibold border shrink-0" style={ghostBtn}>Keep</button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center" style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)' }}>
+                              <button type="button" onClick={() => { setPickedKey(fKey(f)); if (f.meal_category) setMealCategory(f.meal_category as MealCategory); }} aria-pressed={pickedKey === fKey(f)}
+                                className="flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2.5 sm:py-1.5 text-left text-sm min-w-0"
+                                style={{ background: pickedKey === fKey(f) ? 'rgba(var(--rs-accent-rgb),0.15)' : 'transparent' }}>
+                                {pickedKey === fKey(f) && <Check size={12} />}
+                                <span className="font-semibold" style={{ color: 'var(--rs-accent)' }}>{f.name}</span>
+                                {f.source === 'meal_plan' && (
+                                  <span className="text-[9px] font-semibold px-1 py-0.5 rounded uppercase tracking-wider"
+                                    style={{ background: 'rgba(var(--rs-accent-rgb),0.12)', color: 'rgba(var(--rs-accent-rgb),0.7)' }}>
+                                    planner
+                                  </span>
+                                )}
+                                {categoryLabel && !f.meal_category && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-dashed" style={listSub}>
+                                    untagged
+                                  </span>
+                                )}
+                                {f.serving && <span className="text-xs" style={listSub}>({f.serving})</span>}
+                                <span className="w-full sm:w-auto sm:ml-auto text-xs" style={listSub}>
+                                  {macroLine({ protein: num(f.protein_g) ?? 0, fat: num(f.fat_g) ?? 0, carbs: num(f.carbs_g) ?? 0, calories: num(f.calories) ?? 0, fiber: num(f.fiber_g) ?? 0 })}
+                                </span>
+                              </button>
+                              {f.source !== 'meal_plan' && (
+                                <button type="button" aria-label={`Delete ${f.name}`}
+                                  onClick={() => { setDeletingKey(fKey(f)); setPickedKey(null); }}
+                                  className="p-2 mr-1 rounded shrink-0 opacity-40 hover:opacity-100 transition-opacity">
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ul>
