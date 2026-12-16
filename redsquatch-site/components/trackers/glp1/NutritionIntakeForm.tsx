@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple, Trash2 } from 'lucide-react';
+import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple, Trash2, Tag } from 'lucide-react';
 import {
   useEntries, glp1Fetch, num, dayKey,
   inputStyle, panelStyle, primaryBtn, ghostBtn,
@@ -97,6 +97,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   const [usdaErr, setUsdaErr] = useState<string | null>(null);
   const usdaDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [taggingKey, setTaggingKey] = useState<string | null>(null);
 
   async function lookupUsda(term: string) {
     if (!term.trim()) { setUsdaResults([]); setUsdaErr(null); return; }
@@ -197,7 +198,21 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     setHasMacros(false); setDm({ protein: '', fat: '', carbs: '', calories: '', fiber: '' }); setDServ('1'); setSaveDrink(true); setPickedDrinkId(null);
     setMealCategory(null); setIsNew(null); setNf({ name: '', serving: '', protein: '', fat: '', carbs: '', calories: '', fiber: '' });
     setSearch(''); setPickedKey(null); setServings('1');
-    setUsdaResults([]); setUsdaErr(null); setDeletingKey(null);
+    setUsdaResults([]); setUsdaErr(null); setDeletingKey(null); setTaggingKey(null);
+  }
+
+  async function tagFood(f: FoodRow, category: string | null) {
+    try {
+      await foods.update(f.id, {
+        serving: f.serving, volume_oz: f.volume_oz,
+        protein_g: f.protein_g, fat_g: f.fat_g, carbs_g: f.carbs_g,
+        calories: f.calories, fiber_g: f.fiber_g,
+        meal_category: category,
+      });
+      setTaggingKey(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not update category.');
+    }
   }
 
   async function deleteFood(f: FoodRow) {
@@ -495,6 +510,33 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                               <button type="button" onClick={() => deleteFood(f)} className="px-2.5 py-1 rounded text-xs font-semibold shrink-0" style={{ background: 'var(--rs-bad)', color: '#fff' }}>Delete</button>
                               <button type="button" onClick={() => setDeletingKey(null)} className="px-2.5 py-1 rounded text-xs font-semibold border shrink-0" style={ghostBtn}>Keep</button>
                             </div>
+                          ) : taggingKey === fKey(f) ? (
+                            <div className="px-3 py-2.5" style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)', background: 'rgba(var(--rs-accent-rgb),0.04)' }}>
+                              <div className="text-xs mb-2 truncate" style={muted}>Category for {f.name}</div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {MEAL_CATEGORIES.map(({ key, label, Icon }) => (
+                                  <button key={key} type="button" onClick={() => tagFood(f, key)}
+                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold border"
+                                    style={f.meal_category === key
+                                      ? { background: 'var(--rs-accent)', color: 'var(--rs-btn-ink)', borderColor: 'var(--rs-accent)' }
+                                      : ghostBtn}>
+                                    <Icon size={12} /> {label}
+                                  </button>
+                                ))}
+                                {f.meal_category && (
+                                  <button type="button" onClick={() => tagFood(f, null)}
+                                    className="px-2.5 py-1.5 rounded text-xs font-semibold border"
+                                    style={{ ...ghostBtn, opacity: 0.6 }}>
+                                    Clear
+                                  </button>
+                                )}
+                                <button type="button" onClick={() => setTaggingKey(null)}
+                                  className="px-2.5 py-1.5 rounded text-xs font-semibold border"
+                                  style={ghostBtn}>
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
                           ) : (
                             <div className="flex items-center" style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.18)' }}>
                               <button type="button" onClick={() => { setPickedKey(fKey(f)); if (f.meal_category) setMealCategory(f.meal_category as MealCategory); }} aria-pressed={pickedKey === fKey(f)}
@@ -508,22 +550,41 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                                     planner
                                   </span>
                                 )}
-                                {categoryLabel && !f.meal_category && (
+                                {f.meal_category ? (
+                                  (() => {
+                                    const cat = MEAL_CATEGORIES.find(c => c.key === f.meal_category);
+                                    if (!cat) return null;
+                                    const { Icon } = cat;
+                                    return (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                                        style={{ color: 'var(--rs-accent)', background: 'rgba(var(--rs-accent-rgb),0.1)' }}>
+                                        <Icon size={9} /> {cat.label}
+                                      </span>
+                                    );
+                                  })()
+                                ) : categoryLabel ? (
                                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-dashed" style={listSub}>
                                     untagged
                                   </span>
-                                )}
+                                ) : null}
                                 {f.serving && <span className="text-xs" style={listSub}>({f.serving})</span>}
                                 <span className="w-full sm:w-auto sm:ml-auto text-xs" style={listSub}>
                                   {macroLine({ protein: num(f.protein_g) ?? 0, fat: num(f.fat_g) ?? 0, carbs: num(f.carbs_g) ?? 0, calories: num(f.calories) ?? 0, fiber: num(f.fiber_g) ?? 0 })}
                                 </span>
                               </button>
                               {f.source !== 'meal_plan' && (
-                                <button type="button" aria-label={`Delete ${f.name}`}
-                                  onClick={() => { setDeletingKey(fKey(f)); setPickedKey(null); }}
-                                  className="p-2 mr-1 rounded shrink-0 opacity-40 hover:opacity-100 transition-opacity">
-                                  <Trash2 size={13} />
-                                </button>
+                                <>
+                                  <button type="button" aria-label={`Tag ${f.name}`}
+                                    onClick={() => { setTaggingKey(fKey(f)); setDeletingKey(null); setPickedKey(null); }}
+                                    className="p-2 rounded shrink-0 opacity-40 hover:opacity-100 transition-opacity">
+                                    <Tag size={13} />
+                                  </button>
+                                  <button type="button" aria-label={`Delete ${f.name}`}
+                                    onClick={() => { setDeletingKey(fKey(f)); setTaggingKey(null); setPickedKey(null); }}
+                                    className="p-2 mr-1 rounded shrink-0 opacity-40 hover:opacity-100 transition-opacity">
+                                    <Trash2 size={13} />
+                                  </button>
+                                </>
                               )}
                             </div>
                           )}
