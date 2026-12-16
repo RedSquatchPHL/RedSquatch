@@ -126,6 +126,9 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   const [busy, setBusy] = useState(false);
   const [doneCount, setDoneCount] = useState<number | null>(null);
   const [saveMeals, setSaveMeals] = useState(true);
+  // Recipe mode applies to the whole submission: every food item in it is tagged with this name.
+  const [recipeOn, setRecipeOn] = useState(false);
+  const [recipeName, setRecipeName] = useState('');
 
   // Alphabetical, case-insensitive; typing narrows the list.
   const byName = (a: FoodRow, b: FoodRow) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -193,10 +196,14 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     return { protein: m.protein * sv, fat: m.fat * sv, carbs: m.carbs * sv, calories: m.calories * sv, fiber: m.fiber * sv };
   }
 
-  function resetItem() {
-    setKind(null); setDrink(''); setOunces('');
+  // keepFood: between recipe components, stay on Food with the same category so each
+  // ingredient takes two taps instead of four.
+  function resetItem(keepFood = false) {
+    const stayOnFood = keepFood && kind === 'food';
+    setKind(stayOnFood ? 'food' : null); setDrink(''); setOunces('');
     setHasMacros(false); setDm({ protein: '', fat: '', carbs: '', calories: '', fiber: '' }); setDServ('1'); setSaveDrink(true); setPickedDrinkId(null);
-    setMealCategory(null); setIsNew(null); setNf({ name: '', serving: '', protein: '', fat: '', carbs: '', calories: '', fiber: '' });
+    if (!stayOnFood) setMealCategory(null);
+    setIsNew(null); setNf({ name: '', serving: '', protein: '', fat: '', carbs: '', calories: '', fiber: '' });
     setSearch(''); setPickedKey(null); setServings('1');
     setUsdaResults([]); setUsdaErr(null); setDeletingKey(null); setTaggingKey(null);
   }
@@ -228,7 +235,8 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     }
   }
 
-  const canSubmit = !busy && (more ? current !== null : current !== null || staged.length > 0);
+  const recipeNeedsName = recipeOn && !recipeName.trim();
+  const canSubmit = !busy && !recipeNeedsName && (more ? current !== null : current !== null || staged.length > 0);
 
   function stageCurrent(): Staged[] {
     return current ? [...staged, current] : staged;
@@ -237,7 +245,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   function onPrimary() {
     setErr(null);
     setDoneCount(null);
-    if (more) { if (current) { setStaged(stageCurrent()); resetItem(); } return; }
+    if (more) { if (current) { setStaged(stageCurrent()); resetItem(recipeOn); } return; }
     submit(stageCurrent());
   }
 
@@ -265,6 +273,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
               grams: r1(it.macros.protein), fat_g: r1(it.macros.fat), carbs_g: r1(it.macros.carbs), calories: r1(it.macros.calories), fiber_g: r1(it.macros.fiber),
               food_name: it.servings === 1 ? it.name : `${it.name} ×${it.servings}`,
               meal_category: it.mealCategory ?? null,
+              recipe_name: recipeOn ? recipeName.trim() : null,
               save_food: (saveMeals && it.newFood) ? { serving: it.newFood.serving, protein_g: it.newFood.per.protein, fat_g: it.newFood.per.fat, carbs_g: it.newFood.per.carbs, calories: it.newFood.per.calories, fiber_g: it.newFood.per.fiber, meal_category: it.mealCategory ?? null } : null,
             }),
       }) });
@@ -274,6 +283,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       setStaged([]);
       resetItem();
       setMore(false);
+      setRecipeOn(false); setRecipeName('');
       setTime(nowHM());
       setDoneCount(items.length);
     } catch (e) {
@@ -325,6 +335,17 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       </div>
 
       <div className="rounded-md p-3 sm:p-4 mb-4" style={panelStyle}>
+        {recipeOn && (
+          <div className="mb-4 sm:max-w-sm">
+            <Field label="Recipe name">
+              <input value={recipeName} onChange={e => setRecipeName(e.target.value)} maxLength={120} placeholder="Pot roast"
+                className="w-full border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded" style={inputStyle} />
+            </Field>
+            <p className="text-xs mt-1" style={muted}>
+              {recipeNeedsName ? 'Name the recipe to continue. ' : ''}Log each ingredient with its own amount; they&apos;ll be grouped with a running total.
+            </p>
+          </div>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div>
             <div className="text-xs mb-2" style={muted}>Hydration or food?</div>
@@ -610,7 +631,15 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
 
       {staged.length > 0 && (
         <div className="rounded-md p-3 mb-4" style={panelStyle}>
-          <div className="text-xs font-semibold uppercase tracking-wide mb-1" style={muted}>Ready to submit ({staged.length})</div>
+          <div className="text-xs font-semibold uppercase tracking-wide mb-1" style={muted}>
+            Ready to submit ({staged.length}){recipeOn && recipeName.trim() ? ` · Recipe: ${recipeName.trim()}` : ''}
+          </div>
+          {recipeOn && staged.some(s => s.kind === 'food') && (() => {
+            const tot = staged.reduce<Macros>((t, s) => s.kind === 'food'
+              ? { protein: t.protein + s.macros.protein, fat: t.fat + s.macros.fat, carbs: t.carbs + s.macros.carbs, calories: t.calories + s.macros.calories, fiber: t.fiber + s.macros.fiber }
+              : t, { protein: 0, fat: 0, carbs: 0, calories: 0, fiber: 0 });
+            return <div className="text-xs mb-2" style={muted}>Recipe so far: <strong style={{ color: 'var(--rs-accent)' }}>{macroLine(tot)}</strong></div>;
+          })()}
           <ul>
             {staged.map((s, i) => (
               <li key={i} className="flex items-center gap-2 text-sm py-1" style={{ borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.1)' }}>
@@ -631,6 +660,10 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
         <label className="flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-0">
           <input type="checkbox" checked={more} onChange={e => setMore(e.target.checked)} />
           Add more items?
+        </label>
+        <label className="flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-0">
+          <input type="checkbox" checked={recipeOn} onChange={e => { setRecipeOn(e.target.checked); if (e.target.checked) setMore(true); }} />
+          Part of a recipe?
         </label>
         <button type="button" disabled={!canSubmit} onClick={onPrimary}
           className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-md text-sm font-semibold disabled:opacity-40" style={primaryBtn}>

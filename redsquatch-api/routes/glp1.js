@@ -94,6 +94,7 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE glp1_profile ADD COLUMN IF NOT EXISTS countdown_label VARCHAR(120)`,
   `ALTER TABLE glp1_protein_entries ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
   `ALTER TABLE glp1_foods ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
+  `ALTER TABLE glp1_protein_entries ADD COLUMN IF NOT EXISTS recipe_name VARCHAR(120)`,
   // The saved-foods filter reads the tag on the food itself, not on its log entries.
   // Fill blank food tags from history; never replaces a tag that is already set.
   `UPDATE glp1_foods f SET meal_category = t.meal_category
@@ -432,6 +433,7 @@ function validateProtein(b) {
   if (!optNum(b.calories, 0, 10000)) return 'calories must be between 0 and 10000';
   if (!optNum(b.fiber_g, 0, 200)) return 'fiber_g must be between 0 and 200';
   if (!optText(b.food_name, 120)) return 'food_name must be 120 characters or fewer';
+  if (!optText(b.recipe_name, 120)) return 'recipe_name must be 120 characters or fewer';
   if (b.meal_category !== null && b.meal_category !== undefined && !VALID_MEAL_CATEGORIES.includes(b.meal_category)) return `meal_category must be one of ${VALID_MEAL_CATEGORIES.join(', ')}`;
   return null;
 }
@@ -668,7 +670,7 @@ function makeRouter(db) {
 
   crud('/weight', 'glp1_weight_entries', 'measured_at', ['weight_lb', 'notes'], validateWeight);
   crud('/hydration', 'glp1_hydration_entries', 'logged_at', ['ounces', 'drink_name', 'notes'], validateHydration);
-  crud('/protein', 'glp1_protein_entries', 'logged_at', ['grams', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'food_name', 'notes', 'meal_category'], validateProtein,
+  crud('/protein', 'glp1_protein_entries', 'logged_at', ['grams', 'fat_g', 'carbs_g', 'calories', 'fiber_g', 'food_name', 'notes', 'meal_category', 'recipe_name'], validateProtein,
     (clientId, body) => breaksFast(body.calories, true) ? endFastAtEntry(db, clientId, body.logged_at) : null,
     // Editing an entry's category retags the saved food. Re-saving with the same category
     // only fills a blank one, so touching an old entry can't undo a newer tag.
@@ -843,8 +845,8 @@ function makeRouter(db) {
           );
         }
         await client.query(
-          `INSERT INTO glp1_protein_entries (client_id, logged_at, grams, fat_g, carbs_g, calories, food_name, fiber_g, meal_category) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [clientId, logged_at, it.grams, it.fat_g ?? null, it.carbs_g ?? null, it.calories ?? null, it.food_name ?? null, it.fiber_g ?? null, it.meal_category ?? null]
+          `INSERT INTO glp1_protein_entries (client_id, logged_at, grams, fat_g, carbs_g, calories, food_name, fiber_g, meal_category, recipe_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [clientId, logged_at, it.grams, it.fat_g ?? null, it.carbs_g ?? null, it.calories ?? null, it.food_name ?? null, it.fiber_g ?? null, it.meal_category ?? null, it.recipe_name?.trim() || null]
         );
         await tagSavedFood(client, clientId, it.name, it.meal_category);
       }

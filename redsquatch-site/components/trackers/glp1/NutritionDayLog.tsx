@@ -9,7 +9,7 @@ export interface HydrationRow { id: number; logged_at: string; ounces: string | 
 export interface ProteinRow {
   id: number; logged_at: string; grams: string | number; notes: string | null;
   food_name: string | null; fat_g: string | number | null; carbs_g: string | number | null; calories: string | number | null;
-  fiber_g: string | number | null; meal_category: string | null;
+  fiber_g: string | number | null; meal_category: string | null; recipe_name: string | null;
 }
 
 type CatFilter = 'cooked' | 'packaged' | 'restaurant' | 'whole' | null;
@@ -33,7 +33,7 @@ type Item =
   | { type: 'h'; id: number; at: string; row: HydrationRow }
   | { type: 'f'; id: number; at: string; row: ProteinRow };
 
-interface Draft { at: string; name: string; amount: string; fat: string; carbs: string; cal: string; fiber: string; category: string }
+interface Draft { at: string; name: string; amount: string; fat: string; carbs: string; cal: string; fiber: string; category: string; recipe: string }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const show = (v: unknown) => { const n = num(v); return n === null ? '' : String(n); };
@@ -61,7 +61,7 @@ export default function NutritionDayLog({ day, hydration, protein }: {
   const items: Item[] = [
     ...hydration.entries.filter(r => dayKey(r.logged_at) === day).map((row): Item => ({ type: 'h', id: row.id, at: row.logged_at, row })),
     ...protein.entries.filter(r => dayKey(r.logged_at) === day).map((row): Item => ({ type: 'f', id: row.id, at: row.logged_at, row })),
-  ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime() || a.type.localeCompare(b.type));
+  ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime() || a.type.localeCompare(b.type) || a.id - b.id);
 
   const foodItems = items.filter(i => i.type === 'f');
   const categorizedFoodItems = foodItems.filter(i => (i.row as ProteinRow).meal_category);
@@ -71,14 +71,19 @@ export default function NutritionDayLog({ day, hydration, protein }: {
   const visibleItems = catFilter ? items.filter(i => i.type !== 'f' || (i.row as ProteinRow).meal_category === catFilter) : items;
 
   const keyOf = (i: Item) => `${i.type}-${i.id}`;
+  // Ingredients logged together share a recipe name and a timestamp; that pair is the group.
+  const recipeKeyOf = (i: Item) => {
+    const name = i.type === 'f' ? (i.row as ProteinRow).recipe_name : null;
+    return name ? `${name}|${i.at}` : null;
+  };
 
   function startEdit(item: Item) {
     setErr(null); setDeleting(null);
     setEditing({
       item,
       d: item.type === 'h'
-        ? { at: toLocalInput(item.at), name: item.row.drink_name ?? '', amount: show(item.row.ounces), fat: '', carbs: '', cal: '', fiber: '', category: '' }
-        : { at: toLocalInput(item.at), name: item.row.food_name ?? '', amount: show(item.row.grams), fat: show(item.row.fat_g), carbs: show(item.row.carbs_g), cal: show(item.row.calories), fiber: show(item.row.fiber_g), category: (item.row as ProteinRow).meal_category ?? '' },
+        ? { at: toLocalInput(item.at), name: item.row.drink_name ?? '', amount: show(item.row.ounces), fat: '', carbs: '', cal: '', fiber: '', category: '', recipe: '' }
+        : { at: toLocalInput(item.at), name: item.row.food_name ?? '', amount: show(item.row.grams), fat: show(item.row.fat_g), carbs: show(item.row.carbs_g), cal: show(item.row.calories), fiber: show(item.row.fiber_g), category: (item.row as ProteinRow).meal_category ?? '', recipe: (item.row as ProteinRow).recipe_name ?? '' },
     });
   }
 
@@ -98,7 +103,7 @@ export default function NutritionDayLog({ day, hydration, protein }: {
         const fat = optNonNeg(d.fat), carbs = optNonNeg(d.carbs), cal = optNonNeg(d.cal), fiber = optNonNeg(d.fiber);
         if (!d.amount.trim() || !Number.isFinite(amount) || amount < 0) { setErr('Enter protein as 0 or more grams.'); return; }
         if (fat === undefined || carbs === undefined || cal === undefined || fiber === undefined) { setErr('Fat, carbs, calories and fiber must be blank or 0 or more.'); return; }
-        await protein.update(item.id, { grams: amount, food_name: d.name.trim() || null, fat_g: fat, carbs_g: carbs, calories: cal, fiber_g: fiber, logged_at: when.toISOString(), notes: item.row.notes, meal_category: d.category || null });
+        await protein.update(item.id, { grams: amount, food_name: d.name.trim() || null, fat_g: fat, carbs_g: carbs, calories: cal, fiber_g: fiber, logged_at: when.toISOString(), notes: item.row.notes, meal_category: d.category || null, recipe_name: d.recipe.trim() || null });
       }
       setEditing(null); setErr(null);
     } catch (e) {
@@ -154,14 +159,33 @@ export default function NutritionDayLog({ day, hydration, protein }: {
       {err && <p className="text-xs mb-2 text-[color:var(--rs-bad)]" role="alert">{err}</p>}
       <ul className="rounded-md overflow-hidden" style={{ border: '1px solid rgba(var(--rs-edge-rgb),0.2)' }}>
         {visibleItems.length === 0 && <li className="px-3 py-3 text-xs" style={muted}>Nothing logged.</li>}
-        {visibleItems.map(item => {
+        {visibleItems.map((item, idx) => {
           const water = item.type === 'h';
           const isEditing = editing && keyOf(editing.item) === keyOf(item);
           const row = item.row;
           const time = new Date(item.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+          const rk = recipeKeyOf(item);
+          const startsGroup = rk !== null && (idx === 0 || recipeKeyOf(visibleItems[idx - 1]) !== rk);
+          let header: React.ReactNode = null;
+          if (startsGroup) {
+            // Totals cover the whole recipe even while a category filter hides some ingredients.
+            const parts = items.filter(i => recipeKeyOf(i) === rk).map(i => i.row as ProteinRow);
+            const sum = (k: 'calories' | 'grams' | 'fat_g' | 'carbs_g') => r1(parts.reduce((t, p) => t + (num(p[k]) ?? 0), 0));
+            header = (
+              <li className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-1.5 text-xs"
+                style={{ background: 'rgba(var(--rs-accent-rgb),0.08)', borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.12)', color: 'rgba(var(--rs-accent-rgb),0.85)' }}>
+                <strong style={{ color: 'var(--rs-accent)' }}>{(row as ProteinRow).recipe_name}</strong>
+                <span>{parts.length} {parts.length === 1 ? 'item' : 'items'}</span>
+                <span className="sm:ml-auto">{sum('calories')} cal · P {sum('grams')}g · F {sum('fat_g')}g · C {sum('carbs_g')}g</span>
+              </li>
+            );
+          }
           return (
-            <li key={keyOf(item)} style={{
+            <React.Fragment key={keyOf(item)}>
+            {header}
+            <li style={{
               borderBottom: '1px solid rgba(var(--rs-edge-rgb),0.12)',
+              borderLeft: rk ? '3px solid rgba(var(--rs-accent-rgb),0.35)' : undefined,
               background: water ? 'color-mix(in srgb, var(--rs-info) 10%, transparent)' : 'transparent',
             }}>
               {isEditing ? (
@@ -187,6 +211,7 @@ export default function NutritionDayLog({ day, hydration, protein }: {
                           <option value="whole">Whole food</option>
                         </select>
                       </Field>
+                      <Field label="Recipe (optional)"><input value={editing.d.recipe} onChange={set('recipe')} maxLength={120} placeholder="Pot roast" className={inp} style={inputStyle} /></Field>
                     </>}
                   </div>
                   <div className="flex gap-2">
@@ -243,6 +268,7 @@ export default function NutritionDayLog({ day, hydration, protein }: {
                 </div>
               )}
             </li>
+            </React.Fragment>
           );
         })}
       </ul>
