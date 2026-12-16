@@ -1,7 +1,7 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Lock, Unlock } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, ChevronRight, Lock, RefreshCw, Unlock } from 'lucide-react';
 import { API } from '@/lib/api';
 
 const BASE = `${API}/api/client/glp1`;
@@ -25,6 +25,65 @@ export async function glp1Fetch<T>(path: string, init?: RequestInit): Promise<T>
   return res.json();
 }
 
+// ── Soft refresh ─────────────────────────────────────────────────────────────
+// Every data hook below re-fetches when this event fires, so a refresh updates the lists
+// in place without reloading the page or touching anything typed into a form. The manual
+// button and the optional timer both go through refreshGlp1Data().
+
+const REFRESH_EVENT = 'glp1:refresh';
+const AUTO_KEY = 'glp1.autoRefreshSec';
+export const AUTO_REFRESH_CHOICES: { sec: number; label: string }[] = [
+  { sec: 0, label: 'Auto: off' }, { sec: 30, label: 'Every 30 s' }, { sec: 60, label: 'Every minute' }, { sec: 300, label: 'Every 5 min' },
+];
+
+export function refreshGlp1Data() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(REFRESH_EVENT));
+}
+
+// The auto-refresh choice is shared by every mounted header and remembered across visits.
+// One timer serves all of them, and it only runs while at least one header is on screen.
+let autoSec = 0;
+let autoLoaded = false;
+let autoTimer: ReturnType<typeof setInterval> | null = null;
+let autoVisibility: (() => void) | null = null;
+const autoListeners = new Set<() => void>();
+
+function readAutoSec(): number {
+  if (!autoLoaded && typeof window !== 'undefined') {
+    autoLoaded = true;
+    try {
+      const saved = Number(window.localStorage.getItem(AUTO_KEY));
+      autoSec = AUTO_REFRESH_CHOICES.some(c => c.sec === saved) ? saved : 0;
+    } catch { /* storage blocked: stay off */ }
+  }
+  return autoSec;
+}
+
+function syncAutoRefresh() {
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  if (autoVisibility) { document.removeEventListener('visibilitychange', autoVisibility); autoVisibility = null; }
+  const sec = readAutoSec();
+  if (autoListeners.size === 0 || sec === 0) return;
+  // Skip ticks while the tab is hidden, and catch up as soon as it is shown again.
+  autoTimer = setInterval(() => { if (document.visibilityState === 'visible') refreshGlp1Data(); }, sec * 1000);
+  autoVisibility = () => { if (document.visibilityState === 'visible') refreshGlp1Data(); };
+  document.addEventListener('visibilitychange', autoVisibility);
+}
+
+function subscribeAuto(cb: () => void) {
+  autoListeners.add(cb);
+  syncAutoRefresh();
+  return () => { autoListeners.delete(cb); syncAutoRefresh(); };
+}
+
+function setAutoRefresh(sec: number) {
+  autoSec = sec;
+  autoLoaded = true;
+  try { window.localStorage.setItem(AUTO_KEY, String(sec)); } catch { /* not remembered */ }
+  autoListeners.forEach(cb => cb());
+  syncAutoRefresh();
+}
+
 // Itemised log hook: loads `{ entries }` from `path` and exposes add/update/remove
 // that keep local state in sync with the server's response.
 export function useEntries<T extends { id: number }>(path: string) {
@@ -45,6 +104,10 @@ export function useEntries<T extends { id: number }>(path: string) {
   }, [path]);
 
   useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {
+    window.addEventListener(REFRESH_EVENT, reload);
+    return () => window.removeEventListener(REFRESH_EVENT, reload);
+  }, [reload]);
 
   async function add(body: Record<string, unknown>) {
     await glp1Fetch<T>(path, { method: 'POST', body: JSON.stringify(body) });
@@ -82,14 +145,19 @@ export function useProfile() {
   const [profile, setProfile] = useState<Profile | null>(null);
 
   useEffect(() => {
-    glp1Fetch<Record<string, unknown>>('/profile')
+    const load = (keepOnError: boolean) => glp1Fetch<Record<string, unknown>>('/profile')
       .then(p => setProfile({
         height_in: num(p.height_in),
         target_weight_lb: num(p.target_weight_lb),
         hydration_goal_oz: num(p.hydration_goal_oz) ?? 64,
         protein_goal_g: num(p.protein_goal_g),
       }))
-      .catch(() => setProfile({ height_in: null, target_weight_lb: null, hydration_goal_oz: 64, protein_goal_g: null }));
+      // First load falls back to defaults; a failed refresh keeps what is already shown.
+      .catch(() => { if (!keepOnError) setProfile({ height_in: null, target_weight_lb: null, hydration_goal_oz: 64, protein_goal_g: null }); });
+    load(false);
+    const onRefresh = () => { load(true); };
+    window.addEventListener(REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
   }, []);
 
   async function save(next: Profile) {
@@ -244,12 +312,38 @@ export function Stat({ label, value, sub, color }: { label: string; value: strin
   );
 }
 
+// Manual refresh plus the optional timer. Both re-fetch in place; nothing on screen resets.
+function RefreshControl() {
+  const sec = useSyncExternalStore(subscribeAuto, readAutoSec, () => 0);
+  const [spinning, setSpinning] = useState(false);
+  function refreshNow() {
+    refreshGlp1Data();
+    setSpinning(true);
+    setTimeout(() => setSpinning(false), 700);
+  }
+  return (
+    <div className="flex items-center gap-1.5 shrink-0">
+      <button type="button" onClick={refreshNow} aria-label="Refresh data" title="Refresh data"
+        className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded border" style={ghostBtn}>
+        <RefreshCw size={14} className={spinning ? 'animate-spin' : ''} />
+      </button>
+      <select value={sec} onChange={e => setAutoRefresh(Number(e.target.value))} aria-label="Auto-refresh interval"
+        className="border px-1.5 py-2 min-h-[36px] text-xs rounded" style={inputStyle}>
+        {AUTO_REFRESH_CHOICES.map(c => <option key={c.sec} value={c.sec}>{c.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
 export function ModuleHeader({ title, blurb, error }: { title: string; blurb: string; error?: string | null }) {
   return (
-    <div className="mb-3">
-      <h2 className="text-xl font-bold" style={{ color: 'var(--rs-accent)', textShadow: '0 0 16px rgba(var(--rs-edge-rgb),0.3)' }}>{title}</h2>
-      <p className="text-xs mt-1" style={{ color: 'rgba(var(--rs-accent-rgb),0.6)' }}>{blurb}</p>
-      {error && <p className="text-xs mt-1 text-[color:var(--rs-bad)]">{error}</p>}
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1 basis-60">
+        <h2 className="text-xl font-bold" style={{ color: 'var(--rs-accent)', textShadow: '0 0 16px rgba(var(--rs-edge-rgb),0.3)' }}>{title}</h2>
+        <p className="text-xs mt-1" style={{ color: 'rgba(var(--rs-accent-rgb),0.6)' }}>{blurb}</p>
+        {error && <p className="text-xs mt-1 text-[color:var(--rs-bad)]">{error}</p>}
+      </div>
+      <RefreshControl />
     </div>
   );
 }
