@@ -203,10 +203,12 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
 
   async function tagFood(f: FoodRow, category: string | null) {
     try {
+      // PUT replaces every column and the API validates numbers strictly, so send the
+      // whole row with NUMERIC strings coerced back to numbers.
       await foods.update(f.id, {
-        serving: f.serving, volume_oz: f.volume_oz,
-        protein_g: f.protein_g, fat_g: f.fat_g, carbs_g: f.carbs_g,
-        calories: f.calories, fiber_g: f.fiber_g,
+        name: f.name, serving: f.serving, volume_oz: num(f.volume_oz),
+        protein_g: num(f.protein_g) ?? 0, fat_g: num(f.fat_g) ?? 0, carbs_g: num(f.carbs_g) ?? 0,
+        calories: num(f.calories) ?? 0, fiber_g: num(f.fiber_g),
         meal_category: category,
       });
       setTaggingKey(null);
