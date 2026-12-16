@@ -129,6 +129,12 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   // Recipe mode applies to the whole submission: every food item in it is tagged with this name.
   const [recipeOn, setRecipeOn] = useState(false);
   const [recipeName, setRecipeName] = useState('');
+  // Ingredients are entered at the amounts that went into the pot. Only eaten ÷ yield of
+  // them is logged; the rest is saved (if asked) as a per-portion food for later.
+  const [recipeYield, setRecipeYield] = useState('1');
+  const [recipePortions, setRecipePortions] = useState('1');
+  const [saveRecipe, setSaveRecipe] = useState(true);
+  const [recipeNote, setRecipeNote] = useState<string | null>(null);
 
   // Alphabetical, case-insensitive; typing narrows the list.
   const byName = (a: FoodRow, b: FoodRow) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -235,8 +241,19 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     }
   }
 
-  const recipeNeedsName = recipeOn && !recipeName.trim();
-  const canSubmit = !busy && !recipeNeedsName && (more ? current !== null : current !== null || staged.length > 0);
+  const yieldN = Number(recipeYield);
+  const portionsN = recipePortions.trim() === '' ? NaN : Number(recipePortions);
+  const yieldOk = Number.isFinite(yieldN) && yieldN > 0 && yieldN <= 500;
+  const portionsOk = Number.isFinite(portionsN) && portionsN >= 0 && portionsN <= 500;
+  const recipeProblem: string | null = !recipeOn ? null
+    : !recipeName.trim() ? 'Name the recipe to continue.'
+    : !yieldOk ? 'Enter how many portions the batch makes.'
+    : !portionsOk ? 'Enter the portions you ate (0 or more).'
+    : portionsN === 0 && !saveRecipe ? 'Logging 0 portions only makes sense when saving the recipe.'
+    : null;
+  // Share of the batch that goes in today's log; the log scales every ingredient by this.
+  const recipeFactor = recipeOn && yieldOk && portionsOk ? portionsN / yieldN : 1;
+  const canSubmit = !busy && !recipeProblem && (more ? current !== null : current !== null || staged.length > 0);
 
   function stageCurrent(): Staged[] {
     return current ? [...staged, current] : staged;
@@ -245,6 +262,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   function onPrimary() {
     setErr(null);
     setDoneCount(null);
+    setRecipeNote(null);
     if (more) { if (current) { setStaged(stageCurrent()); resetItem(recipeOn); } return; }
     submit(stageCurrent());
   }
@@ -259,9 +277,25 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     try {
       // One request, one transaction: nothing reaches the log unless every item does.
       // save_food is only sent when saveMeals is on — the intake is always logged regardless.
-      await glp1Fetch('/intake', { method: 'POST', body: JSON.stringify({
+      const k = recipeOn ? recipeFactor : 1;
+      // Eating none of the batch (meal prep): log no food, only save the recipe.
+      const logItems = recipeOn && k === 0 ? items.filter(it => it.kind === 'hydration') : items;
+      const foodItems = items.filter((s): s is Extract<Staged, { kind: 'food' }> => s.kind === 'food');
+      const batch = foodItems.reduce<Macros>((t, s) => ({
+        protein: t.protein + s.macros.protein, fat: t.fat + s.macros.fat, carbs: t.carbs + s.macros.carbs,
+        calories: t.calories + s.macros.calories, fiber: t.fiber + s.macros.fiber,
+      }), { protein: 0, fat: 0, carbs: 0, calories: 0, fiber: 0 });
+      const recipeToSave = recipeOn && saveRecipe && foodItems.length > 0 ? {
+        name: recipeName.trim(),
+        serving: yieldN === 1 ? '1 portion' : `1 of ${r1(yieldN)} portions`,
+        protein_g: r1(batch.protein / yieldN), fat_g: r1(batch.fat / yieldN), carbs_g: r1(batch.carbs / yieldN),
+        calories: r1(batch.calories / yieldN), fiber_g: r1(batch.fiber / yieldN),
+        meal_category: foodItems[0].mealCategory ?? 'cooked',
+      } : null;
+      const res = await glp1Fetch<{ saved: number; recipe: 'created' | 'updated' | 'name_taken' | null }>('/intake', { method: 'POST', body: JSON.stringify({
         logged_at: at,
-        items: items.map(it => it.kind === 'hydration'
+        save_recipe: recipeToSave,
+        items: logItems.map(it => it.kind === 'hydration'
           ? {
               kind: 'hydration', ounces: r1(it.ounces),
               drink_name: it.servings === 1 ? it.drink : `${it.drink} ×${it.servings}`,
@@ -270,7 +304,7 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
             }
           : {
               kind: 'food', name: it.name,
-              grams: r1(it.macros.protein), fat_g: r1(it.macros.fat), carbs_g: r1(it.macros.carbs), calories: r1(it.macros.calories), fiber_g: r1(it.macros.fiber),
+              grams: r1(it.macros.protein * k), fat_g: r1(it.macros.fat * k), carbs_g: r1(it.macros.carbs * k), calories: r1(it.macros.calories * k), fiber_g: r1(it.macros.fiber * k),
               food_name: it.servings === 1 ? it.name : `${it.name} ×${it.servings}`,
               meal_category: it.mealCategory ?? null,
               recipe_name: recipeOn ? recipeName.trim() : null,
@@ -283,9 +317,15 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       setStaged([]);
       resetItem();
       setMore(false);
-      setRecipeOn(false); setRecipeName('');
+      setRecipeOn(false); setRecipeName(''); setRecipeYield('1'); setRecipePortions('1'); setSaveRecipe(true);
       setTime(nowHM());
-      setDoneCount(items.length);
+      setDoneCount(logItems.length);
+      if (res.recipe) {
+        const nm = recipeToSave?.name ?? 'recipe';
+        setRecipeNote(res.recipe === 'created' ? `Saved "${nm}" as a recipe. Pick it from your saved foods to log a portion.`
+          : res.recipe === 'updated' ? `Updated your saved recipe "${nm}" with this batch.`
+          : `A saved food named "${nm}" already exists, so the recipe was not saved. Rename it and log again to save.`);
+      }
     } catch (e) {
       // Nothing was saved; keep everything on screen so the user can retry.
       setErr(`${e instanceof Error ? e.message : 'Failed.'} Nothing was logged — your items are still here.`);
@@ -336,13 +376,27 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
 
       <div className="rounded-md p-3 sm:p-4 mb-4" style={panelStyle}>
         {recipeOn && (
-          <div className="mb-4 sm:max-w-sm">
-            <Field label="Recipe name">
-              <input value={recipeName} onChange={e => setRecipeName(e.target.value)} maxLength={120} placeholder="Pot roast"
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:max-w-lg">
+            <div className="col-span-2">
+              <Field label="Recipe name">
+                <input value={recipeName} onChange={e => setRecipeName(e.target.value)} maxLength={120} placeholder="Pot roast"
+                  className="w-full border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded" style={inputStyle} />
+              </Field>
+            </div>
+            <Field label="Batch makes (portions)">
+              <input value={recipeYield} onChange={e => setRecipeYield(e.target.value)} inputMode="decimal"
                 className="w-full border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded" style={inputStyle} />
             </Field>
-            <p className="text-xs mt-1" style={muted}>
-              {recipeNeedsName ? 'Name the recipe to continue. ' : ''}Log each ingredient with its own amount; they&apos;ll be grouped with a running total.
+            <Field label="Portions I ate">
+              <input value={recipePortions} onChange={e => setRecipePortions(e.target.value)} inputMode="decimal"
+                className="w-full border px-2 py-2 text-base sm:py-1.5 sm:text-sm rounded" style={inputStyle} />
+            </Field>
+            <label className="col-span-2 flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-0">
+              <input type="checkbox" checked={saveRecipe} onChange={e => setSaveRecipe(e.target.checked)} />
+              Save as a reusable recipe <span className="text-xs" style={muted}>(per-portion macros; saving again updates it)</span>
+            </label>
+            <p className="col-span-2 text-xs" style={muted}>
+              {recipeProblem ? `${recipeProblem} ` : ''}Enter each ingredient at the amount that went into the pot. Only {r1(recipeFactor * 100)}% of it is logged today.
             </p>
           </div>
         )}
@@ -638,7 +692,13 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
             const tot = staged.reduce<Macros>((t, s) => s.kind === 'food'
               ? { protein: t.protein + s.macros.protein, fat: t.fat + s.macros.fat, carbs: t.carbs + s.macros.carbs, calories: t.calories + s.macros.calories, fiber: t.fiber + s.macros.fiber }
               : t, { protein: 0, fat: 0, carbs: 0, calories: 0, fiber: 0 });
-            return <div className="text-xs mb-2" style={muted}>Recipe so far: <strong style={{ color: 'var(--rs-accent)' }}>{macroLine(tot)}</strong></div>;
+            const per = yieldOk ? { protein: tot.protein / yieldN, fat: tot.fat / yieldN, carbs: tot.carbs / yieldN, calories: tot.calories / yieldN, fiber: tot.fiber / yieldN } : null;
+            return (
+              <div className="text-xs mb-2" style={muted}>
+                <div>Whole batch: <strong style={{ color: 'var(--rs-accent)' }}>{macroLine(tot)}</strong></div>
+                {per && yieldN !== 1 && <div>Per portion: <strong style={{ color: 'var(--rs-accent)' }}>{macroLine(per)}</strong></div>}
+              </div>
+            );
           })()}
           <ul>
             {staged.map((s, i) => (
@@ -672,7 +732,8 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       </div>
 
       {err && <p className="text-xs mt-3 text-[color:var(--rs-bad)]">{err}</p>}
-      {doneCount !== null && (
+      {recipeNote && <p className="text-sm mt-3" style={{ color: 'var(--rs-ok)' }}>{recipeNote}</p>}
+      {doneCount !== null && doneCount > 0 && (
         <p className="text-sm mt-3" style={{ color: 'var(--rs-ok)' }}>
           {`Logged ${doneCount} ${doneCount === 1 ? 'item' : 'items'}.`}{' '}
           {onViewLog && <button type="button" onClick={onViewLog} className="underline" style={{ color: 'var(--rs-accent)' }}>View Day & Trends</button>}

@@ -788,9 +788,14 @@ function makeRouter(db) {
   // Everything is validated first and written in one transaction, so a submit either
   // lands in full or not at all.
   router.post('/intake', auth, async (req, res) => {
-    const { logged_at, items } = req.body ?? {};
+    const { logged_at, items, save_recipe } = req.body ?? {};
     if (!isDate(logged_at)) return res.status(400).json({ error: 'logged_at must be a valid date/time' });
-    if (!Array.isArray(items) || items.length === 0 || items.length > 50) return res.status(400).json({ error: 'items must be a list of 1-50 entries' });
+    // A recipe can be saved without logging anything (meal prep), so items may be empty then.
+    if (!Array.isArray(items) || (items.length === 0 && !save_recipe) || items.length > 50) return res.status(400).json({ error: 'items must be a list of 1-50 entries' });
+    if (save_recipe) {
+      const bad = validateFood({ ...save_recipe, volume_oz: null });
+      if (bad) return res.status(400).json({ error: `Recipe: ${bad}` });
+    }
     for (const [i, it] of items.entries()) {
       let bad;
       if (it?.kind === 'hydration') {
@@ -850,12 +855,35 @@ function makeRouter(db) {
         );
         await tagSavedFood(client, clientId, it.name, it.meal_category);
       }
+      // A saved recipe is an ordinary food whose macros are per portion; its serving label
+      // ("1 of 4 portions") marks it, so a re-save refreshes the recipe but never
+      // overwrites a plain food that happens to share the name.
+      let recipeResult = null;
+      if (save_recipe) {
+        const r = save_recipe;
+        const p = [clientId, r.name.trim(), r.serving ?? null, r.protein_g, r.fat_g, r.carbs_g, r.calories, r.fiber_g ?? 0, r.meal_category ?? null];
+        const upd = await client.query(
+          `UPDATE glp1_foods SET serving = $3, protein_g = $4, fat_g = $5, carbs_g = $6, calories = $7, fiber_g = $8, meal_category = $9
+            WHERE client_id = $1 AND lower(name) = lower($2::varchar) AND volume_oz IS NULL AND serving LIKE '% portion%'`,
+          p
+        );
+        if (upd.rowCount > 0) recipeResult = 'updated';
+        else {
+          const ins = await client.query(
+            `INSERT INTO glp1_foods (client_id, name, serving, protein_g, fat_g, carbs_g, calories, fiber_g, meal_category)
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+             WHERE NOT EXISTS (SELECT 1 FROM glp1_foods WHERE client_id = $1 AND lower(name) = lower($2::varchar))`,
+            p
+          );
+          recipeResult = ins.rowCount > 0 ? 'created' : 'name_taken';
+        }
+      }
       // Water and low-calorie drinks don't break a fast; anything with real calories does.
       if (items.some(it => it.kind === 'food' ? breaksFast(it.calories, true) : breaksFast(it.macros?.calories, false))) {
         await endFastAtEntry(client, clientId, logged_at);
       }
       await client.query('COMMIT');
-      res.status(201).json({ saved: items.length });
+      res.status(201).json({ saved: items.length, recipe: recipeResult });
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
       console.error('GLP-1 intake error:', err.message);
