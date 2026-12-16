@@ -313,7 +313,9 @@ export function Stat({ label, value, sub, color }: { label: string; value: strin
 }
 
 // Manual refresh plus the optional timer. Both re-fetch in place; nothing on screen resets.
-function RefreshControl() {
+// Rendered by AppletModal's floating slot (bottom-left, outside the panel), so it carries
+// its own backing: over the blurred page it needs more than a ghost button.
+export function RefreshControl() {
   const sec = useSyncExternalStore(subscribeAuto, readAutoSec, () => 0);
   const [spinning, setSpinning] = useState(false);
   function refreshNow() {
@@ -322,7 +324,12 @@ function RefreshControl() {
     setTimeout(() => setSpinning(false), 700);
   }
   return (
-    <div className="flex items-center gap-1.5 shrink-0">
+    <div className="flex items-center gap-1.5 rounded-xl p-1.5"
+      style={{
+        border: '1px solid rgba(var(--rs-accent-rgb),0.4)',
+        background: 'color-mix(in srgb, var(--stone-0) 96%, black)',
+        boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
+      }}>
       <button type="button" onClick={refreshNow} aria-label="Refresh data" title="Refresh data"
         className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded border" style={ghostBtn}>
         <RefreshCw size={14} className={spinning ? 'animate-spin' : ''} />
@@ -337,13 +344,10 @@ function RefreshControl() {
 
 export function ModuleHeader({ title, blurb, error }: { title: string; blurb: string; error?: string | null }) {
   return (
-    <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <div className="min-w-0 flex-1 basis-60">
-        <h2 className="text-xl font-bold" style={{ color: 'var(--rs-accent)', textShadow: '0 0 16px rgba(var(--rs-edge-rgb),0.3)' }}>{title}</h2>
-        <p className="text-xs mt-1" style={{ color: 'rgba(var(--rs-accent-rgb),0.6)' }}>{blurb}</p>
-        {error && <p className="text-xs mt-1 text-[color:var(--rs-bad)]">{error}</p>}
-      </div>
-      <RefreshControl />
+    <div className="mb-3">
+      <h2 className="text-xl font-bold" style={{ color: 'var(--rs-accent)', textShadow: '0 0 16px rgba(var(--rs-edge-rgb),0.3)' }}>{title}</h2>
+      <p className="text-xs mt-1" style={{ color: 'rgba(var(--rs-accent-rgb),0.6)' }}>{blurb}</p>
+      {error && <p className="text-xs mt-1 text-[color:var(--rs-bad)]">{error}</p>}
     </div>
   );
 }

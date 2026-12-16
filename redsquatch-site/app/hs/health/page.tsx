@@ -11,6 +11,7 @@ import NutritionHub from '@/components/trackers/glp1/NutritionHub';
 import InjectionsHub from '@/components/trackers/glp1/InjectionsHub';
 import FastingTracker from '@/components/trackers/glp1/FastingTracker';
 import ProviderTable from '@/components/trackers/glp1/ProviderTable';
+import { RefreshControl } from '@/components/trackers/glp1/shared';
 import CopperPanel from '@/components/cenote/CopperPanel';
 import PageLoader from '@/components/ui/PageLoader';
 import HealthCountdown from '@/components/HealthCountdown';
@@ -172,19 +173,19 @@ export default function HSHealthPage() {
           <BloodPressureTracker />
         </AppletModal>
 
-        <AppletModal isOpen={activeApplet === 'weight'} title="Weight & BMI" onClose={() => setActiveApplet(null)} wide>
+        <AppletModal isOpen={activeApplet === 'weight'} title="Weight & BMI" onClose={() => setActiveApplet(null)} wide floatingControls={<RefreshControl />}>
           <WeightBmiTracker />
         </AppletModal>
 
-        <AppletModal isOpen={activeApplet === 'nutrition'} title="Nutrition" onClose={() => setActiveApplet(null)} wide>
+        <AppletModal isOpen={activeApplet === 'nutrition'} title="Nutrition" onClose={() => setActiveApplet(null)} wide floatingControls={<RefreshControl />}>
           <NutritionHub initialTab={nutritionTab} />
         </AppletModal>
 
-        <AppletModal isOpen={activeApplet === 'injections'} title="Injections & Drug Levels" onClose={() => setActiveApplet(null)} wide>
+        <AppletModal isOpen={activeApplet === 'injections'} title="Injections & Drug Levels" onClose={() => setActiveApplet(null)} wide floatingControls={<RefreshControl />}>
           <InjectionsHub />
         </AppletModal>
 
-        <AppletModal isOpen={activeApplet === 'providers'} title="GLP-1 Providers" onClose={() => setActiveApplet(null)} wide>
+        <AppletModal isOpen={activeApplet === 'providers'} title="GLP-1 Providers" onClose={() => setActiveApplet(null)} wide floatingControls={<RefreshControl />}>
           <ProviderTable />
         </AppletModal>
 

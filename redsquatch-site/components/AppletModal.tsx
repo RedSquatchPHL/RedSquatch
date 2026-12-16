@@ -11,9 +11,11 @@ interface AppletModalProps {
   // 'tonatiuh' = the /ws dark-glass look. Default keeps the original copper-on-black
   // modal, now driven by the --rs-* tokens so it follows the HS time-of-day phase.
   tone?: 'default' | 'tonatiuh';
+  // Pinned to the bottom-left of the screen, outside the panel, while the modal is open.
+  floatingControls?: React.ReactNode;
 }
 
-export default function AppletModal({ isOpen, title, onClose, children, wide, tone = 'default' }: AppletModalProps) {
+export default function AppletModal({ isOpen, title, onClose, children, wide, tone = 'default', floatingControls }: AppletModalProps) {
   if (!isOpen) return null;
 
   const t = tone === 'tonatiuh'
@@ -82,6 +84,11 @@ export default function AppletModal({ isOpen, title, onClose, children, wide, to
           </div>
         </div>
       </div>
+      {floatingControls && (
+        <div className="fixed left-3 z-[60]" style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+          {floatingControls}
+        </div>
+      )}
     </>
   );
 }
