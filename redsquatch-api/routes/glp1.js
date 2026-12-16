@@ -95,6 +95,16 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE glp1_protein_entries ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
   `ALTER TABLE glp1_foods ADD COLUMN IF NOT EXISTS meal_category VARCHAR(20)`,
   `ALTER TABLE glp1_protein_entries ADD COLUMN IF NOT EXISTS recipe_name VARCHAR(120)`,
+  // A saved recipe is a plain glp1_foods row (per-portion macros); this table keeps the
+  // ingredient list that produced it so the recipe can be reopened and edited. Deleting the
+  // food cascades here. Ingredient macros are per serving, with the servings that went in.
+  `CREATE TABLE IF NOT EXISTS glp1_recipes (
+    food_id        INTEGER PRIMARY KEY REFERENCES glp1_foods(id) ON DELETE CASCADE,
+    client_id      INTEGER NOT NULL REFERENCES client_users(id) ON DELETE CASCADE,
+    yield_portions NUMERIC(6,1) NOT NULL,
+    ingredients    JSONB NOT NULL,
+    updated_at     TIMESTAMP DEFAULT NOW()
+  )`,
   // The saved-foods filter reads the tag on the food itself, not on its log entries.
   // Fill blank food tags from history; never replaces a tag that is already set.
   `UPDATE glp1_foods f SET meal_category = t.meal_category
@@ -451,6 +461,28 @@ function validateFood(b) {
   return null;
 }
 
+// Optional parts of save_recipe that describe how the recipe was built. `ingredients` is
+// what makes it editable later; `id` points at the saved food being edited (so a rename
+// updates it instead of creating a second recipe). Returns an error string or null.
+function validateRecipeExtras(r) {
+  if (r.id !== null && r.id !== undefined && !Number.isInteger(r.id)) return 'id must be an integer';
+  if (r.ingredients === null || r.ingredients === undefined) return null;
+  if (!isNum(r.yield_portions, 0.1, 500)) return 'yield_portions must be between 0.1 and 500';
+  if (!Array.isArray(r.ingredients) || r.ingredients.length < 1 || r.ingredients.length > 50) return 'ingredients must be a list of 1-50 items';
+  for (const [i, g] of r.ingredients.entries()) {
+    const at = `ingredient ${i + 1}`;
+    if (typeof g?.name !== 'string' || !g.name.trim() || g.name.length > 120) return `${at}: name is required (120 characters or fewer)`;
+    if (!isNum(g.servings, 0.01, 10000)) return `${at}: servings must be between 0.01 and 10000`;
+    if (!isNum(g.protein_g, 0, 1000)) return `${at}: protein_g must be between 0 and 1000`;
+    if (!isNum(g.fat_g, 0, 1000)) return `${at}: fat_g must be between 0 and 1000`;
+    if (!isNum(g.carbs_g, 0, 1000)) return `${at}: carbs_g must be between 0 and 1000`;
+    if (!isNum(g.calories, 0, 10000)) return `${at}: calories must be between 0 and 10000`;
+    if (!optNum(g.fiber_g, 0, 200)) return `${at}: fiber_g must be between 0 and 200`;
+    if (g.meal_category !== null && g.meal_category !== undefined && !VALID_MEAL_CATEGORIES.includes(g.meal_category)) return `${at}: meal_category must be one of ${VALID_MEAL_CATEGORIES.join(', ')}`;
+  }
+  return null;
+}
+
 function validateProvider(b) {
   if (typeof b?.name !== 'string' || !b.name.trim() || b.name.length > 120) return 'name is required (120 characters or fewer)';
   if (!optNum(b.monthly_fee, 0, 100000)) return 'monthly_fee must be between 0 and 100000';
@@ -689,6 +721,7 @@ function makeRouter(db) {
       const [foodsRes, mealsRes] = await Promise.all([
         db.query(
           `SELECT id, name, serving, volume_oz, protein_g, fat_g, carbs_g, calories, fiber_g, meal_category,
+                  EXISTS (SELECT 1 FROM glp1_recipes r WHERE r.food_id = glp1_foods.id) AS has_recipe,
                   NULL AS source_id, 'food' AS source
              FROM glp1_foods WHERE client_id = $1 ORDER BY name ASC, id DESC`,
           [clientId]
@@ -718,6 +751,25 @@ function makeRouter(db) {
     } catch (err) {
       console.error('GLP-1 /foods fetch error:', err.message);
       res.status(500).json({ error: 'Failed to fetch entries' });
+    }
+  });
+
+  // The ingredient list behind a saved recipe, so the intake form can reopen it for editing.
+  // Recipes saved before ingredients were stored have no row here (404).
+  router.get('/recipes/:foodId', auth, async (req, res) => {
+    try {
+      const clientId = await getClientId(db, req);
+      const foodId = Number(req.params.foodId);
+      if (!Number.isInteger(foodId)) return res.status(400).json({ error: 'Invalid recipe id' });
+      const result = await db.query(
+        `SELECT food_id, yield_portions, ingredients FROM glp1_recipes WHERE food_id = $1 AND client_id = $2`,
+        [foodId, clientId]
+      );
+      if (result.rows.length === 0) return res.status(404).json({ error: 'No stored ingredients for this recipe' });
+      res.json(result.rows[0]);
+    } catch (err) {
+      console.error('GLP-1 /recipes fetch error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch recipe' });
     }
   });
 
@@ -793,7 +845,7 @@ function makeRouter(db) {
     // A recipe can be saved without logging anything (meal prep), so items may be empty then.
     if (!Array.isArray(items) || (items.length === 0 && !save_recipe) || items.length > 50) return res.status(400).json({ error: 'items must be a list of 1-50 entries' });
     if (save_recipe) {
-      const bad = validateFood({ ...save_recipe, volume_oz: null });
+      const bad = validateFood({ ...save_recipe, volume_oz: null }) || validateRecipeExtras(save_recipe);
       if (bad) return res.status(400).json({ error: `Recipe: ${bad}` });
     }
     for (const [i, it] of items.entries()) {
@@ -862,20 +914,57 @@ function makeRouter(db) {
       if (save_recipe) {
         const r = save_recipe;
         const p = [clientId, r.name.trim(), r.serving ?? null, r.protein_g, r.fat_g, r.carbs_g, r.calories, r.fiber_g ?? 0, r.meal_category ?? null];
-        const upd = await client.query(
-          `UPDATE glp1_foods SET serving = $3, protein_g = $4, fat_g = $5, carbs_g = $6, calories = $7, fiber_g = $8, meal_category = $9
-            WHERE client_id = $1 AND lower(name) = lower($2::varchar) AND volume_oz IS NULL AND serving LIKE '% portion%'`,
-          p
-        );
-        if (upd.rowCount > 0) recipeResult = 'updated';
-        else {
-          const ins = await client.query(
-            `INSERT INTO glp1_foods (client_id, name, serving, protein_g, fat_g, carbs_g, calories, fiber_g, meal_category)
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
-             WHERE NOT EXISTS (SELECT 1 FROM glp1_foods WHERE client_id = $1 AND lower(name) = lower($2::varchar))`,
+        let foodId = null;
+        // Editing a saved recipe: update that food by id, so a rename keeps one recipe.
+        if (r.id !== null && r.id !== undefined) {
+          const clash = await client.query(
+            `SELECT 1 FROM glp1_foods WHERE client_id = $1 AND lower(name) = lower($2::varchar) AND id <> $3`,
+            [clientId, r.name.trim(), r.id]
+          );
+          if (clash.rowCount > 0) recipeResult = 'name_taken';
+          else {
+            const byId = await client.query(
+              `UPDATE glp1_foods SET name = $2, serving = $3, protein_g = $4, fat_g = $5, carbs_g = $6, calories = $7, fiber_g = $8, meal_category = $9
+                WHERE id = $10 AND client_id = $1 AND volume_oz IS NULL AND serving LIKE '% portion%' RETURNING id`,
+              [...p, r.id]
+            );
+            if (byId.rowCount > 0) { foodId = byId.rows[0].id; recipeResult = 'updated'; }
+          }
+        }
+        // New recipe, or the one being edited was deleted meanwhile: match on name.
+        if (recipeResult === null) {
+          const upd = await client.query(
+            `UPDATE glp1_foods SET serving = $3, protein_g = $4, fat_g = $5, carbs_g = $6, calories = $7, fiber_g = $8, meal_category = $9
+              WHERE client_id = $1 AND lower(name) = lower($2::varchar) AND volume_oz IS NULL AND serving LIKE '% portion%' RETURNING id`,
             p
           );
-          recipeResult = ins.rowCount > 0 ? 'created' : 'name_taken';
+          if (upd.rowCount > 0) { foodId = upd.rows[0].id; recipeResult = 'updated'; }
+          else {
+            const ins = await client.query(
+              `INSERT INTO glp1_foods (client_id, name, serving, protein_g, fat_g, carbs_g, calories, fiber_g, meal_category)
+               SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+               WHERE NOT EXISTS (SELECT 1 FROM glp1_foods WHERE client_id = $1 AND lower(name) = lower($2::varchar))
+               RETURNING id`,
+              p
+            );
+            if (ins.rowCount > 0) { foodId = ins.rows[0].id; recipeResult = 'created'; }
+            else recipeResult = 'name_taken';
+          }
+        }
+        // Keep the ingredient list beside the food so the recipe can be reopened later.
+        if (foodId !== null && Array.isArray(r.ingredients)) {
+          const ingredients = r.ingredients.map(g => ({
+            name: g.name.trim(), servings: g.servings,
+            protein_g: g.protein_g, fat_g: g.fat_g, carbs_g: g.carbs_g, calories: g.calories,
+            fiber_g: g.fiber_g ?? 0, meal_category: g.meal_category ?? null,
+          }));
+          await client.query(
+            `INSERT INTO glp1_recipes (food_id, client_id, yield_portions, ingredients)
+             VALUES ($1, $2, $3, $4::jsonb)
+             ON CONFLICT (food_id) DO UPDATE
+               SET yield_portions = EXCLUDED.yield_portions, ingredients = EXCLUDED.ingredients, updated_at = NOW()`,
+            [foodId, clientId, r.yield_portions, JSON.stringify(ingredients)]
+          );
         }
       }
       // Water and low-calorie drinks don't break a fast; anything with real calories does.

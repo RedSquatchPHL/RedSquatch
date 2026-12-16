@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
-import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple, Trash2, Tag } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Droplets, Utensils, X, Check, Search, Loader2, Flame, Package, MapPin, Apple, Trash2, Tag, Pencil } from 'lucide-react';
 import {
   useEntries, glp1Fetch, num, dayKey,
   inputStyle, panelStyle, primaryBtn, ghostBtn,
@@ -23,7 +23,14 @@ interface FoodRow {
   id: number; name: string; serving: string | null; volume_oz: string | number | null;
   protein_g: string | number; fat_g: string | number; carbs_g: string | number; calories: string | number;
   fiber_g: string | number | null; meal_category: string | null;
+  has_recipe?: boolean; // a saved recipe whose ingredient list was stored, so it can be edited
   source?: 'meal_plan'; // absent or undefined = glp1_foods
+}
+
+// What GET /recipes/:foodId returns. Ingredient macros are per serving.
+interface StoredRecipe {
+  yield_portions: string | number;
+  ingredients: { name: string; servings: number; protein_g: number; fat_g: number; carbs_g: number; calories: number; fiber_g: number | null; meal_category: string | null }[];
 }
 
 // Compound key so glp1_foods id=5 and meal_plan id=5 never collide in the picker.
@@ -40,6 +47,8 @@ type Staged =
   | { kind: 'food'; name: string; servings: number; macros: Macros; mealCategory: MealCategory | null; newFood: { serving: string | null; per: Macros } | null };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
+// Stored per-serving ingredient macros keep two decimals so servings × per-serving round-trips.
+const r2 = (n: number) => Math.round(n * 100) / 100;
 const pad = (n: number) => String(n).padStart(2, '0');
 const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
@@ -135,6 +144,12 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
   const [recipePortions, setRecipePortions] = useState('1');
   const [saveRecipe, setSaveRecipe] = useState(true);
   const [recipeNote, setRecipeNote] = useState<string | null>(null);
+  // Set while a saved recipe is open for editing; sent back so a rename updates it in place.
+  const [editingRecipeId, setEditingRecipeId] = useState<number | null>(null);
+  const recipePanelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (editingRecipeId !== null) recipePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [editingRecipeId]);
 
   // Alphabetical, case-insensitive; typing narrows the list.
   const byName = (a: FoodRow, b: FoodRow) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -241,6 +256,34 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
     }
   }
 
+  // Reopen a saved recipe: its ingredients go back into the staged list at the amounts they
+  // were saved with. "Portions I ate" starts at 0 so saving only updates the recipe and logs
+  // nothing; raise it to log a portion at the same time.
+  async function editRecipe(f: FoodRow) {
+    if (staged.length > 0 || recipeOn) { setErr('Finish or clear the current submission before editing a recipe.'); return; }
+    setErr(null); setDoneCount(null); setRecipeNote(null);
+    try {
+      const rec = await glp1Fetch<StoredRecipe>(`/recipes/${f.id}`);
+      setStaged(rec.ingredients.map(g => {
+        const cat = MEAL_CATEGORIES.some(c => c.key === g.meal_category) ? (g.meal_category as MealCategory) : null;
+        return {
+          kind: 'food' as const, name: g.name, servings: g.servings, mealCategory: cat, newFood: null,
+          macros: scale({ protein: g.protein_g, fat: g.fat_g, carbs: g.carbs_g, calories: g.calories, fiber: g.fiber_g ?? 0 }, g.servings),
+        };
+      }));
+      resetItem(true);
+      setRecipeName(f.name);
+      setRecipeYield(String(num(rec.yield_portions) ?? 1));
+      setRecipePortions('0');
+      setSaveRecipe(true);
+      setMore(false);
+      setRecipeOn(true);
+      setEditingRecipeId(f.id);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not open the recipe.');
+    }
+  }
+
   const yieldN = Number(recipeYield);
   const portionsN = recipePortions.trim() === '' ? NaN : Number(recipePortions);
   const yieldOk = Number.isFinite(yieldN) && yieldN > 0 && yieldN <= 500;
@@ -291,6 +334,15 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
         protein_g: r1(batch.protein / yieldN), fat_g: r1(batch.fat / yieldN), carbs_g: r1(batch.carbs / yieldN),
         calories: r1(batch.calories / yieldN), fiber_g: r1(batch.fiber / yieldN),
         meal_category: foodItems[0].mealCategory ?? 'cooked',
+        // Kept so the recipe can be reopened: per-serving macros plus the servings that went in.
+        id: editingRecipeId,
+        yield_portions: r1(yieldN),
+        ingredients: foodItems.map(s => ({
+          name: s.name, servings: s.servings,
+          protein_g: r2(s.macros.protein / s.servings), fat_g: r2(s.macros.fat / s.servings), carbs_g: r2(s.macros.carbs / s.servings),
+          calories: r2(s.macros.calories / s.servings), fiber_g: r2(s.macros.fiber / s.servings),
+          meal_category: s.mealCategory ?? null,
+        })),
       } : null;
       const res = await glp1Fetch<{ saved: number; recipe: 'created' | 'updated' | 'name_taken' | null }>('/intake', { method: 'POST', body: JSON.stringify({
         logged_at: at,
@@ -317,13 +369,13 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
       setStaged([]);
       resetItem();
       setMore(false);
-      setRecipeOn(false); setRecipeName(''); setRecipeYield('1'); setRecipePortions('1'); setSaveRecipe(true);
+      setRecipeOn(false); setRecipeName(''); setRecipeYield('1'); setRecipePortions('1'); setSaveRecipe(true); setEditingRecipeId(null);
       setTime(nowHM());
       setDoneCount(logItems.length);
       if (res.recipe) {
         const nm = recipeToSave?.name ?? 'recipe';
-        setRecipeNote(res.recipe === 'created' ? `Saved "${nm}" as a recipe. Pick it from your saved foods to log a portion.`
-          : res.recipe === 'updated' ? `Updated your saved recipe "${nm}" with this batch.`
+        setRecipeNote(res.recipe === 'created' ? `Saved "${nm}" as a recipe. Pick it from your saved foods to log a portion, or tap the pencil to edit it.`
+          : res.recipe === 'updated' ? `Updated your saved recipe "${nm}".`
           : `A saved food named "${nm}" already exists, so the recipe was not saved. Rename it and log again to save.`);
       }
     } catch (e) {
@@ -376,7 +428,12 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
 
       <div className="rounded-md p-3 sm:p-4 mb-4" style={panelStyle}>
         {recipeOn && (
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:max-w-lg">
+          <div ref={recipePanelRef} className="mb-4 grid grid-cols-2 gap-3 sm:max-w-lg">
+            {editingRecipeId !== null && (
+              <p className="col-span-2 text-xs font-semibold" style={{ color: 'var(--rs-accent)' }}>
+                Editing a saved recipe. Its ingredients are listed under “Ready to submit”: remove one to change it, or tick “Add more items?” to add another. Portions I ate starts at 0, so saving only updates the recipe.
+              </p>
+            )}
             <div className="col-span-2">
               <Field label="Recipe name">
                 <input value={recipeName} onChange={e => setRecipeName(e.target.value)} maxLength={120} placeholder="Pot roast"
@@ -651,6 +708,13 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
                               </button>
                               {f.source !== 'meal_plan' && (
                                 <>
+                                  {f.has_recipe && (
+                                    <button type="button" aria-label={`Edit recipe ${f.name}`} title="Edit recipe ingredients"
+                                      onClick={() => editRecipe(f)}
+                                      className="p-2 rounded shrink-0 opacity-40 hover:opacity-100 transition-opacity">
+                                      <Pencil size={13} />
+                                    </button>
+                                  )}
                                   <button type="button" aria-label={`Tag ${f.name}`}
                                     onClick={() => { setTaggingKey(fKey(f)); setDeletingKey(null); setPickedKey(null); }}
                                     className="p-2 rounded shrink-0 opacity-40 hover:opacity-100 transition-opacity">
@@ -722,12 +786,12 @@ export default function NutritionIntakeForm({ onViewLog, onSubmit }: { onViewLog
           Add more items?
         </label>
         <label className="flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-0">
-          <input type="checkbox" checked={recipeOn} onChange={e => { setRecipeOn(e.target.checked); if (e.target.checked) setMore(true); }} />
+          <input type="checkbox" checked={recipeOn} onChange={e => { setRecipeOn(e.target.checked); if (e.target.checked) setMore(true); else setEditingRecipeId(null); }} />
           Part of a recipe?
         </label>
         <button type="button" disabled={!canSubmit} onClick={onPrimary}
           className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-md text-sm font-semibold disabled:opacity-40" style={primaryBtn}>
-          {busy ? 'Saving…' : more ? 'Add item & continue' : staged.length > 0 ? `Submit ${staged.length + (current ? 1 : 0)} items` : 'Submit'}
+          {busy ? 'Saving…' : more ? 'Add item & continue' : recipeOn && saveRecipe && portionsN === 0 ? 'Save recipe' : staged.length > 0 ? `Submit ${staged.length + (current ? 1 : 0)} items` : 'Submit'}
         </button>
       </div>
 
