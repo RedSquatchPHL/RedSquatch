@@ -117,6 +117,25 @@ input[type='text'].inputOtp {
   font-size: 1.2rem;
 }
 
+.remember {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.9rem;
+  font-size: 0.8rem;
+  color: #93A4B8;
+  cursor: pointer;
+}
+
+input[type='checkbox'].checkbox {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: #D97A38;
+}
+
 .error {
   margin: 0.1rem 0 0.8rem;
   font-size: 0.8rem;

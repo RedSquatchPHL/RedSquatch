@@ -74,6 +74,11 @@ const db = new Pool({
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+const DAY = 1000 * 60 * 60 * 24;
+const SESSION_MAX_AGE = 7 * DAY;
+const REMEMBER_MAX_AGE = 90 * DAY;
+const RENEW_AFTER = DAY;
+
 // Session middleware — Pool connects lazily, safe to register before routes
 // Cookie config with dynamic secure flag based on protocol
 app.use(session({
@@ -100,11 +105,29 @@ app.use(session({
       sameSite: isHttps ? 'none' : 'lax',
       // In production, allow all redsquatch.com domains (bare + subdomains)
       domain: isHttps ? 'redsquatch.com' : undefined,
-      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
+      maxAge: SESSION_MAX_AGE,
       path: '/'
     };
   }
 }));
+
+// "Remember this device": push a remembered session's expiry back out to the full
+// 90 days as it gets used. express-session only re-sends the cookie when a
+// non-cookie field changes, hence renewedAt. Ordinary 7-day logins are untouched.
+app.use((req, res, next) => {
+  if (req.session.user && req.session.remember && req.session.cookie.maxAge < REMEMBER_MAX_AGE - RENEW_AFTER) {
+    req.session.cookie.maxAge = REMEMBER_MAX_AGE;
+    req.session.renewedAt = Date.now();
+  }
+  next();
+});
+
+// Set both ways: login reuses the session id, so an unticked login must be able
+// to shorten a previously remembered session.
+function applyRemember(req, remember) {
+  req.session.remember = remember;
+  req.session.cookie.maxAge = remember ? REMEMBER_MAX_AGE : SESSION_MAX_AGE;
+}
 
 // Periodic cleanup of stale sessions (sessions without user data)
 async function cleanupStaleSessions() {
@@ -185,6 +208,7 @@ const otpLimiter = rateLimit({
 
 app.post('/api/client/login', loginLimiter, async (req, res) => {
   const { username, password } = req.body;
+  const remember = req.body.remember === true;
   if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
 
   try {
@@ -199,7 +223,7 @@ app.post('/api/client/login', loginLimiter, async (req, res) => {
     if (!match) return res.status(401).json({ error: 'Invalid credentials' });
 
     if (dbUser.totp_enabled) {
-      req.session.pendingUser = { id: dbUser.id, username: dbUser.username };
+      req.session.pendingUser = { id: dbUser.id, username: dbUser.username, remember };
       return req.session.save(err => {
         if (err) {
           console.error(`[LOGIN-FAIL] Session save error: ${err.message}`);
@@ -211,6 +235,7 @@ app.post('/api/client/login', loginLimiter, async (req, res) => {
     }
 
     req.session.user = { username: dbUser.username, displayName: DISPLAY_NAMES[dbUser.username] };
+    applyRemember(req, remember);
     req.session.save(err => {
       if (err) {
         console.error(`[LOGIN-FAIL] Session save error: ${err.message}`);
@@ -247,6 +272,7 @@ app.post('/api/client/verify-otp', otpLimiter, async (req, res) => {
     if (!verified) return res.status(401).json({ error: 'Invalid code' });
 
     req.session.user = { username: dbUser.username, displayName: DISPLAY_NAMES[dbUser.username] };
+    applyRemember(req, req.session.pendingUser.remember === true);
     delete req.session.pendingUser;
     req.session.save(err => {
       if (err) {

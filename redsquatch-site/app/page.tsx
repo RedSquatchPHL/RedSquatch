@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { API } from '@/lib/api';
 import Bi from '@/components/tonatiuh/Bi';
@@ -11,14 +11,29 @@ import s from './gates.module.css';
 function GatesInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next');
+  // Same-site paths only: a signed-in visitor is now redirected without clicking.
+  const next = searchParams.get('next');
+  const nextPath = next && /^\/(?![\/\\])/.test(next) ? next : null;
 
   const [username,    setUsername]    = useState('');
   const [password,    setPassword]    = useState('');
   const [otp,         setOtp]         = useState('');
+  const [remember,    setRemember]    = useState(false);
   const [awaitingOtp, setAwaitingOtp] = useState(false);
   const [error,       setError]       = useState('');
   const [loading,     setLoading]     = useState(false);
+
+  // Already signed in (e.g. a remembered device)? Skip the form.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API}/api/client/session`, { credentials: 'include' })
+      .then(res => res.json())
+      .then(data => {
+        if (!cancelled && data.authenticated) router.replace(nextPath || '/login-interceptor');
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [router, nextPath]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,7 +44,7 @@ function GatesInner() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, remember }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Login failed'); return; }
@@ -101,6 +116,16 @@ function GatesInner() {
                 disabled={loading}
               />
             </div>
+            <label className={s.remember}>
+              <input
+                type="checkbox"
+                className={s.checkbox}
+                checked={remember}
+                onChange={e => setRemember(e.target.checked)}
+                disabled={loading}
+              />
+              <Bi es="Recordar este dispositivo" en="Remember this device" inline />
+            </label>
             {error && <p className={s.error} role="alert">{error}</p>}
             <button type="submit" className={s.submit} disabled={loading}>
               {loading ? 'Entrando… (Signing in)' : 'Entrar (Sign in)'}
