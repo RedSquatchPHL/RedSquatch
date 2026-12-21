@@ -13,7 +13,7 @@ function GatesInner() {
   const searchParams = useSearchParams();
   // Same-site paths only: a signed-in visitor is now redirected without clicking.
   const next = searchParams.get('next');
-  const nextPath = next && /^\/(?![\/\\])/.test(next) ? next : null;
+  const nextPath = next && /^\/(?!\/)[\w\-\/]*$/.test(next) ? next : null;
 
   const [username,    setUsername]    = useState('');
   const [password,    setPassword]    = useState('');
