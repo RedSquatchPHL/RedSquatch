@@ -206,7 +206,7 @@ async function sendPushover(title, message, opts = {}) {
   const apiToken = process.env.PUSHOVER_API_TOKEN;
   if (!userKey || !apiToken) {
     console.log('[Pushover] skipped — PUSHOVER_USER_KEY or PUSHOVER_API_TOKEN not set');
-    return;
+    return { ok: false, status: null, error: 'PUSHOVER_USER_KEY or PUSHOVER_API_TOKEN not set' };
   }
   const params = { token: apiToken, user: userKey, title, message };
   if (opts.url) params.url = opts.url;
@@ -219,10 +219,21 @@ async function sendPushover(title, message, opts = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) },
     }, res => {
-      res.resume();
-      resolve(res.statusCode);
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        const ok = res.statusCode === 200;
+        if (ok) console.log(`[Pushover] sent "${title}"`);
+        else console.error(`[Pushover] rejected "${title}": HTTP ${res.statusCode} ${data}`);
+        resolve({ ok, status: res.statusCode, error: ok ? null : data });
+      });
     });
-    req.on('error', reject);
+    req.setTimeout(10_000, () => req.destroy(new Error('Pushover request timed out')));
+    req.on('error', err => {
+      console.error(`[Pushover] request failed for "${title}": ${err.message}`);
+      reject(err);
+    });
     req.write(body);
     req.end();
   });
@@ -1129,6 +1140,16 @@ function makeRouter(db) {
     } catch (err) {
       console.error('Fasting stop error:', err.message);
       res.status(500).json({ error: 'Failed to stop fasting session' });
+    }
+  });
+
+  // POST /fasting/test-pushover — sends a test notification and reports the result.
+  router.post('/fasting/test-pushover', n8nAuth, async (req, res) => {
+    try {
+      const result = await sendPushover('🔔 Test', 'Pushover test from RedSquatch.');
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err) {
+      res.status(502).json({ ok: false, status: null, error: err.message });
     }
   });
 
